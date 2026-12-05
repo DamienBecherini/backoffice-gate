@@ -76,7 +76,10 @@ PHP 8.0+), TOTP with `robthree/twofactorauth`.
 
 ## Open questions
 
-- Does o2switch apply `auto_prepend_file` from `.user.ini`, and accept the `.htaccess` session check? (`poc/`)
+- o2switch (05/12/2026, `poc/README.md`): the `.htaccess` session check works; per-directory PHP settings
+  (`.user.ini`, `php_value`) are ignored, `auto_prepend_file` only exists account-wide (CloudLinux PHP selector). Either
+  an account-wide prepend that returns at once outside the protected document roots, or the Apache lock alone with the
+  prepend as optional hardening where the host allows it.
 - Session file names: store a hash of the cookie rather than the cookie itself (Apache expressions offer `sha1()`), so a
   leaked directory listing gives nothing away?
 - Behaviour behind LiteSpeed (`.user.ini` and `RewriteCond -f` support).

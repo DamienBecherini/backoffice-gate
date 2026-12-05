@@ -1,0 +1,70 @@
+# o2switch
+
+French shared host (cPanel, CloudLinux). Tested on 05/12/2026 with the proof of concept (`poc/`), on a test subdomain of
+a regular account.
+
+## What the host runs
+
+| | Observed |
+|---|---|
+| Web server | Apache (`Server: o2switch-PowerBoost-v3`), `.htaccess` allowed, `mod_rewrite` |
+| PHP | **mod_lsapi** (CloudLinux): `php_sapi_name()` returns `litespeed`; PHP 8.3 (alt-php), many versions available |
+| PHP version | one per account (CloudLinux PHP selector), shared by every site of the account |
+| Home directory | mode `0711`: Apache can reach files by name in a directory outside the web root, nobody can list it |
+| SSH | key authentication; port open only to the IP addresses allowed in the cPanel tool « Autorisation SSH » |
+| DNS | at o2switch when the domain uses `ns1/ns2.o2switch.net`: a new subdomain answers at once over HTTP; AutoSSL adds the certificate later |
+
+## What works, what does not
+
+| Mechanism | Result |
+|---|---|
+| Session check by Apache (`.htaccess`: cookie format, then `RewriteCond … -f` on the session file) | **works**: home page, static files and PHP files called directly all redirected to the sign-in page without a session; unknown session id and a path in the cookie refused; `.user.ini` refused; `/.well-known/` open |
+| `auto_prepend_file` in `.user.ini` | **ignored** (still after 8 minutes, so not the 5-minute `user_ini.cache_ttl`) |
+| `php_value` in `.htaccess` | **ignored**, for any setting (also tested with `memory_limit`, `max_input_vars`) |
+| `auto_prepend_file` in the PHP selector (cPanel « Sélectionner une version de PHP » → Options, or `selectorctl`) | offered, but **for the whole account**: every site of the account would run the gate script |
+
+mod_lsapi only reads per-directory settings when the host enables them (`lsapi_enable_user_ini`,
+`lsapi_mod_php_behaviour`); o2switch does not.
+
+## Choices for this host
+
+1. **The Apache lock is the primary protection.** It alone keeps every anonymous request away from PHP and from static
+   files.
+2. **Expiry by cron**: Apache cannot read a file's age, so a cron job (cPanel « Tâches cron ») deletes expired session
+   files. A session can outlive its duration by at most the cron interval. Signing out is immediate (the file is deleted
+   at once).
+3. **Machine tokens checked by Apache** too, with the same existing-file mechanism and rules generated per token (paths,
+   methods).
+4. **The prepend lock is optional.** On an account that holds only the protected site (the usual case for a client:
+   back office plus static site), it can be set account-wide in the PHP selector; the script returns at once outside the
+   protected document roots. Not done on accounts that also run other production sites.
+
+## What is lost without the prepend lock
+
+- **A second, independent lock.** Everything depends on the `.htaccess` block. If an application or a plugin rewrites
+  the file and drops the block, or puts above it a rule that ends processing (`[END]`), requests get through. Mitigations:
+  - the block stays the first thing in the file;
+  - a cron job checks that it is there and first, restores it and reports when it is not;
+  - the application must not write the file (WordPress: `.htaccess` read-only once permalinks are set);
+  - per profile, a lock inside the application where it has a single entry point (WordPress: a check at the top of
+    `wp-config.php`, which every WordPress entry point loads; it does not cover plugin files called directly, which the
+    Apache lock does).
+- **Exact expiry** (see 2 above).
+
+## Setting up an account
+
+1. cPanel « Accès SSH » → « Gérer les clés SSH » → « Importer une clé », then **« Gérer » → « Autoriser »** (an imported
+   key does nothing until it is authorized).
+2. Allow the IP address in « Autorisation SSH ».
+3. Subdomain over SSH: `uapi SubDomain addsubdomain domain=<name> rootdomain=<domain> dir=<name>.<domain>`. On
+   05/12/2026 the command printed a PHP fatal error from an o2switch hook (`uapi_addsubdomain_rate_limiter.php`) but
+   succeeded (`status: 1`).
+
+## To test
+
+- `RewriteCond expr` with `sha1()`, so session and token files are named after a hash, not the secret itself (a copy of
+  the home directory, such as a backup, would then hold no usable session).
+- An authorization rule in Apache expressions (`Require expr`) instead of `mod_rewrite`: rewrite rules of a child
+  `.htaccess` replace those of its parent, authorization rules can be merged.
+- Tiger Protect (o2switch's firewall) against an AI agent's repeated API calls: it answered 429 to automated browsers
+  on another site.

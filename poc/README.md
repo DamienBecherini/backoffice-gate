@@ -39,6 +39,5 @@ PHP files are still refused by the prepend script alone: the two locks are indep
 4. From the PC: `bash check.sh https://gate-poc.<domain> <key>`
 5. Delete the subdomain and both directories afterwards.
 
-Things to watch there: `.user.ini` is cached by PHP (`user_ini.cache_ttl`, 5 minutes by default) — wait before
-concluding it is ignored; the web server may be LiteSpeed rather than Apache; Tiger Protect may answer 429 to
-repeated automated requests.
+Result on 05/12/2026: the Apache lock works, the prepend lock is not applied (per-directory PHP settings are ignored
+there). Details, and what follows for the design: [`docs/hosts/o2switch.md`](../docs/hosts/o2switch.md).
