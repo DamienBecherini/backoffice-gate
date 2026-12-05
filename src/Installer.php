@@ -1,0 +1,203 @@
+<?php
+
+declare(strict_types=1);
+
+namespace BackofficeGate;
+
+/**
+ * Installs the gate on a document root:
+ * - data directory (outside the document root): config.php, sessions/ (0711), ceremonies/, prepend.php;
+ * - <docroot>/__gate/: the sign-in pages, and bootstrap.php (where the code and the data are);
+ * - <docroot>/.htaccess: lock 1, first in the file, between markers (rewritten on every install);
+ * - optionally <docroot>/.user.ini: lock 2 through auto_prepend_file, on hosts that honour it.
+ */
+final class Installer
+{
+    public const BEGIN = '# BEGIN backoffice-gate';
+    public const END = '# END backoffice-gate';
+
+    /** @var list<string> */
+    private array $notes = [];
+
+    public function __construct(private readonly string $codeDir)
+    {
+    }
+
+    /**
+     * @param array{docroot: string, data: string, origin: string, profile?: string, site_name?: ?string, prepend?: bool} $options
+     * @return list<string> what was done
+     */
+    public function install(array $options): array
+    {
+        $docroot = realpath($options['docroot']) ?: throw new \InvalidArgumentException("no such directory: {$options['docroot']}");
+        $origin = rtrim($options['origin'], '/');
+        if (preg_match('#\Ahttps?://[a-z0-9.-]+(:\d+)?\z#i', $origin) !== 1) {
+            throw new \InvalidArgumentException('origin: scheme and host only, e.g. https://cms.example.com');
+        }
+        $profile = $this->profile($options['profile'] ?? 'generic');
+
+        $data = $this->dataDir($options['data'], $docroot);
+        $configFile = "$data/config.php";
+        if (!is_file($configFile)) {
+            $config = [
+                'site_name' => $options['site_name'] ?? (string) parse_url($origin, PHP_URL_HOST),
+                'origin' => $origin,
+                'profile' => $options['profile'] ?? 'generic',
+                'protect' => $profile['protect'],
+                'public' => $profile['public'],
+            ];
+            $this->writeFile($configFile, "<?php\n\n// backoffice-gate settings (bin/gate install). See docs/architecture.md.\nreturn "
+                . var_export($config, true) . ";\n", 0600);
+            $this->notes[] = "settings: $configFile";
+        } else {
+            $this->notes[] = "settings kept: $configFile";
+        }
+        $config = Config::load($data);
+
+        $this->writeFile("$data/prepend.php", $this->prependStub($data), 0644);
+        $this->copyPages($docroot, $data);
+        $this->writeHtaccess($docroot, $config);
+        if (!empty($options['prepend'])) {
+            $this->writeFile("$docroot/.user.ini", "; backoffice-gate: lock 2 (bin/gate install --prepend)\nauto_prepend_file = \"$data/prepend.php\"\n", 0644);
+            $this->notes[] = ".user.ini: lock 2 (auto_prepend_file) — check with a request that the host honours it";
+        }
+        return $this->notes;
+    }
+
+    /** The lock 1 block for a configuration (also used by tests and by the integrity check). */
+    public static function htaccessBlock(Config $config): string
+    {
+        $cookie = preg_quote($config->cookieName());
+        $sessions = $config->sessionsDir();
+        $protect = self::regex((array) $config->get('protect'));
+        $public = self::regex((array) $config->get('public'));
+        return implode("\n", [
+            self::BEGIN,
+            '# Written by bin/gate install, rewritten on every install: do not edit. Must stay first in this file.',
+            '<Files ".user.ini">',
+            '    Require all denied',
+            '</Files>',
+            '<IfModule mod_rewrite.c>',
+            'RewriteEngine On',
+            '# Valid session: the cookie names an existing session file. Sets GATE_OK and lets the rules below run.',
+            "RewriteCond %{HTTP_COOKIE} (?:^|;\\s*)$cookie=([a-f0-9]{64})(?:;|$)",
+            "RewriteCond \"$sessions/%1\" -f",
+            'RewriteRule ^ - [E=GATE_OK:1]',
+            '# No session: protected paths go to the sign-in page.',
+            'RewriteCond %{ENV:GATE_OK} !=1',
+            'RewriteCond %{REQUEST_URI} !^/__gate/',
+            "RewriteCond %{REQUEST_URI} ^$protect$",
+            "RewriteCond %{REQUEST_URI} !^$public$",
+            'RewriteRule ^(.*)$ /__gate/login.php?next=/$1 [R=302,L,QSD]',
+            '</IfModule>',
+            '# Without mod_rewrite the gate cannot check sessions: refuse everything rather than open everything.',
+            '<IfModule !mod_rewrite.c>',
+            '    Require all denied',
+            '</IfModule>',
+            self::END,
+        ]) . "\n";
+    }
+
+    /** Puts the block first in the .htaccess, replacing a previous one, keeping everything else. */
+    public static function withBlock(string $htaccess, string $block): string
+    {
+        $pattern = '/' . preg_quote(self::BEGIN, '/') . '.*?' . preg_quote(self::END, '/') . '\n?/s';
+        $rest = ltrim(preg_replace($pattern, '', $htaccess) ?? $htaccess, "\n");
+        return $block . ($rest !== '' ? "\n" . $rest : '');
+    }
+
+    /** @param list<string> $patterns */
+    private static function regex(array $patterns): string
+    {
+        foreach ($patterns as $pattern) {
+            if (!is_string($pattern) || preg_match('#\A/[A-Za-z0-9._~/*-]*\z#', $pattern) !== 1) {
+                throw new \InvalidArgumentException("path pattern not allowed: " . var_export($pattern, true));
+            }
+        }
+        $parts = array_map(fn ($p) => str_replace('\*', '.*', preg_quote($p)), $patterns);
+        return $parts === [] ? '(?!)' : '(?:' . implode('|', $parts) . ')';
+    }
+
+    /** @return array{protect: list<string>, public: list<string>} */
+    private function profile(string $name): array
+    {
+        if (preg_match('/\A[a-z0-9-]+\z/', $name) !== 1 || !is_file("{$this->codeDir}/profiles/$name/profile.php")) {
+            throw new \InvalidArgumentException("unknown profile: $name");
+        }
+        return require "{$this->codeDir}/profiles/$name/profile.php";
+    }
+
+    private function dataDir(string $path, string $docroot): string
+    {
+        if (!is_dir($path) && !mkdir($path, 0711, true)) {
+            throw new \RuntimeException("cannot create $path");
+        }
+        $data = realpath($path);
+        if (str_starts_with($data . '/', $docroot . '/')) {
+            throw new \InvalidArgumentException('the data directory must be outside the document root');
+        }
+        chmod($data, 0711);
+        foreach (['sessions' => 0711, 'ceremonies' => 0700] as $dir => $mode) {
+            if (!is_dir("$data/$dir")) {
+                mkdir("$data/$dir", $mode);
+            }
+            chmod("$data/$dir", $mode);
+        }
+        return $data;
+    }
+
+    private function prependStub(string $data): string
+    {
+        $code = var_export($this->codeDir, true);
+        $dataExport = var_export($data, true);
+        return <<<PHP
+            <?php
+            // backoffice-gate, locks 2 and 3: loaded by auto_prepend_file, by a line at the top of wp-config.php or by
+            // the WordPress must-use plugin. Written by bin/gate install.
+            defined('GATE_DATA') || define('GATE_DATA', $dataExport);
+            require_once $code . '/src/autoload-core.php';
+            \\BackofficeGate\\Gate::enforce(GATE_DATA);
+
+            PHP;
+    }
+
+    private function copyPages(string $docroot, string $data): void
+    {
+        $target = "$docroot/__gate";
+        if (!is_dir($target)) {
+            mkdir($target, 0755);
+        }
+        foreach (['.htaccess', 'api.php', 'enroll.php', 'gate.css', 'gate.js', 'login.php'] as $file) {
+            copy("{$this->codeDir}/public/__gate/$file", "$target/$file");
+            chmod("$target/$file", 0644);
+        }
+        $code = var_export($this->codeDir, true);
+        $dataExport = var_export($data, true);
+        $this->writeFile("$target/bootstrap.php", <<<PHP
+            <?php
+            // Written by bin/gate install: where the gate's code and data are. Not reachable over HTTP (__gate/.htaccess).
+            defined('GATE_DATA') || define('GATE_DATA', $dataExport);
+            require_once $code . '/vendor/autoload.php';
+
+            PHP, 0644);
+        $this->notes[] = "sign-in pages: $target/";
+    }
+
+    private function writeHtaccess(string $docroot, Config $config): void
+    {
+        $file = "$docroot/.htaccess";
+        $current = is_file($file) ? (string) file_get_contents($file) : '';
+        $this->writeFile($file, self::withBlock($current, self::htaccessBlock($config)), 0644);
+        $this->notes[] = ".htaccess: lock 1, first in $file";
+    }
+
+    private function writeFile(string $file, string $content, int $mode): void
+    {
+        $tmp = $file . '.' . bin2hex(random_bytes(4)) . '.tmp';
+        if (file_put_contents($tmp, $content) === false) {
+            throw new \RuntimeException("cannot write $file");
+        }
+        chmod($tmp, $mode);
+        rename($tmp, $file);
+    }
+}

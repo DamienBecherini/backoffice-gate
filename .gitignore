@@ -1,3 +1,4 @@
 # Written by poc/install.php
 poc/site/.user.ini
 poc/site/.htaccess
+/vendor/

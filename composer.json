@@ -1,0 +1,31 @@
+{
+    "name": "backoffice-gate/backoffice-gate",
+    "description": "Login gate in front of a PHP back office on shared hosting: passkeys, TOTP fallback, tokens for AI agents.",
+    "type": "project",
+    "license": "proprietary",
+    "require": {
+        "php": ">=8.2",
+        "bacon/bacon-qr-code": "^3.1",
+        "report-uri/passkeys-php": "^2.0",
+        "robthree/twofactorauth": "^3.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "BackofficeGate\\": "src/"
+        }
+    },
+    "config": {
+        "platform": {
+            "php": "8.2.0"
+        },
+        "sort-packages": true
+    },
+    "require-dev": {
+        "phpunit/phpunit": "^11"
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "BackofficeGate\\Tests\\": "tests/"
+        }
+    }
+}

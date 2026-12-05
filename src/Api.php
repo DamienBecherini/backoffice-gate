@@ -1,0 +1,245 @@
+<?php
+
+declare(strict_types=1);
+
+namespace BackofficeGate;
+
+/**
+ * JSON endpoints behind /__gate/api.php?action=…, called by gate.js. Binary WebAuthn fields travel as base64url.
+ *
+ * enroll-options, enroll-finish       first passkey, from a one-time enrollment link
+ * login-options, login-finish         sign in with a passkey
+ * fallback-login                      sign in with password + TOTP code
+ * fallback-options, fallback-finish   set up password + TOTP (signed in)
+ * logout
+ */
+final class Api
+{
+    private const MIN_PASSWORD = 12;
+
+    private readonly Sessions $sessions;
+    private readonly Users $users;
+    private readonly RateLimiter $limiter;
+    private readonly Ceremonies $ceremonies;
+    private readonly Log $log;
+    private readonly string $ip;
+
+    public function __construct(private readonly Config $config)
+    {
+        $this->sessions = new Sessions($config);
+        $this->users = new Users($config);
+        $this->limiter = new RateLimiter($config);
+        $this->ceremonies = new Ceremonies($config);
+        $this->log = new Log($config);
+        $this->ip = Http::clientIp();
+    }
+
+    public function handle(string $action): never
+    {
+        if (!Http::isSameOriginJson($this->config)) {
+            Http::json(['error' => 'Bad request.'], 400);
+        }
+        $body = Http::jsonBody();
+        match ($action) {
+            'enroll-options' => $this->enrollOptions($body),
+            'enroll-finish' => $this->enrollFinish($body),
+            'login-options' => $this->loginOptions(),
+            'login-finish' => $this->loginFinish($body),
+            'fallback-login' => $this->fallbackLogin($body),
+            'fallback-options' => $this->fallbackOptions(),
+            'fallback-finish' => $this->fallbackFinish($body),
+            'logout' => $this->logout(),
+            default => Http::json(['error' => 'Unknown action.'], 404),
+        };
+    }
+
+    /** @param array<string, mixed> $body */
+    private function enrollOptions(array $body): never
+    {
+        $this->refuseIfBlocked();
+        $name = $this->users->findByEnrollmentToken($body['token'] ?? null);
+        if ($name === null) {
+            $this->failure('enroll-bad-token');
+            Http::json(['error' => 'This link is not valid any more. Ask for a new one.'], 403);
+        }
+        [$args, $challenge] = (new Passkeys($this->config))->creationOptions($name, $this->users->find($name));
+        $ceremony = $this->ceremonies->start('enroll', ['user' => $name, 'challenge' => Encoding::base64UrlEncode($challenge)]);
+        Http::json(['ceremony' => $ceremony, 'options' => $args, 'user' => $this->users->find($name)['display']]);
+    }
+
+    /** @param array<string, mixed> $body */
+    private function enrollFinish(array $body): never
+    {
+        $this->refuseIfBlocked();
+        $name = $this->users->findByEnrollmentToken($body['token'] ?? null);
+        $ceremony = $this->ceremonies->take($body['ceremony'] ?? null, 'enroll');
+        if ($name === null || $ceremony === null || $ceremony['user'] !== $name) {
+            $this->failure('enroll-bad-ceremony');
+            Http::json(['error' => 'This step has expired. Reload the page.'], 403);
+        }
+        try {
+            $passkey = (new Passkeys($this->config))->verifyCreation(
+                $this->binary($body, 'clientDataJSON'),
+                $this->binary($body, 'attestationObject'),
+                (string) Encoding::base64UrlDecode($ceremony['challenge']),
+            );
+        } catch (\Throwable) {
+            $this->failure('enroll-refused', $name);
+            Http::json(['error' => 'The passkey was not accepted.'], 400);
+        }
+        $label = is_string($body['label'] ?? null) ? trim($body['label']) : '';
+        $this->users->addPasskey($name, $passkey['id'], $passkey['public_key'], $passkey['counter'], $label);
+        $this->signIn($name, 'enrolled');
+        Http::json(['ok' => true]);
+    }
+
+    private function loginOptions(): never
+    {
+        $this->refuseIfBlocked();
+        [$args, $challenge] = (new Passkeys($this->config))->requestOptions();
+        $ceremony = $this->ceremonies->start('login', ['challenge' => Encoding::base64UrlEncode($challenge)]);
+        Http::json(['ceremony' => $ceremony, 'options' => $args]);
+    }
+
+    /** @param array<string, mixed> $body */
+    private function loginFinish(array $body): never
+    {
+        $this->refuseIfBlocked();
+        $ceremony = $this->ceremonies->take($body['ceremony'] ?? null, 'login');
+        $found = is_string($body['id'] ?? null) ? $this->users->findPasskey($body['id']) : null;
+        if ($ceremony === null || $found === null) {
+            $this->failure('login-unknown');
+            Http::json(['error' => 'This passkey is not registered here.'], 403);
+        }
+        [$name, $passkey] = $found;
+        $handle = $body['userHandle'] ?? null;
+        if (is_string($handle) && $handle !== '' && !hash_equals((string) $this->users->find($name)['handle'], $handle)) {
+            $this->failure('login-handle-mismatch', $name);
+            Http::json(['error' => 'This passkey is not registered here.'], 403);
+        }
+        try {
+            $counter = (new Passkeys($this->config))->verifyAssertion(
+                $this->binary($body, 'clientDataJSON'),
+                $this->binary($body, 'authenticatorData'),
+                $this->binary($body, 'signature'),
+                (string) $passkey['public_key'],
+                (string) Encoding::base64UrlDecode($ceremony['challenge']),
+                (int) $passkey['counter'],
+            );
+        } catch (\Throwable) {
+            $this->failure('login-refused', $name);
+            Http::json(['error' => 'The passkey was not accepted.'], 403);
+        }
+        $this->users->passkeyUsed($name, (string) $passkey['id'], $counter);
+        $this->signIn($name, 'login-passkey');
+        Http::json(['ok' => true, 'next' => Paths::safeNext($body['next'] ?? '/')]);
+    }
+
+    /** @param array<string, mixed> $body */
+    private function fallbackLogin(array $body): never
+    {
+        $this->refuseIfBlocked();
+        $name = $body['user'] ?? null;
+        $user = Users::isValidName($name) ? $this->users->find($name) : null;
+        if ($user !== null && $this->limiter->blocked("user:$name")) {
+            $this->log->write('fallback-blocked', $name, $this->ip);
+            Http::json(['error' => 'Too many attempts. Try again later.'], 429);
+        }
+        $hash = is_string($user['password_hash'] ?? null) ? $user['password_hash'] : null;
+        // Always run password_verify, so a missing account takes as long as a wrong password.
+        $passwordOk = password_verify((string) ($body['password'] ?? ''), $hash ?? '$2y$10$' . str_repeat('x', 53));
+        $slice = $hash !== null && $passwordOk ? (new Totp($this->config))->verify((string) $user['totp_secret'], $body['code'] ?? null) : null;
+        if ($slice === null || !$this->users->useTotpSlice($name, $slice)) {
+            $this->failure('fallback-refused', is_string($name) && $user !== null ? $name : '-', $user !== null ? "user:$name" : null);
+            Http::json(['error' => 'Sign-in failed.'], 403);
+        }
+        $this->signIn($name, 'login-fallback');
+        Http::json(['ok' => true, 'next' => Paths::safeNext($body['next'] ?? '/')]);
+    }
+
+    private function fallbackOptions(): never
+    {
+        $session = $this->requireSession();
+        $totp = new Totp($this->config);
+        $secret = $totp->newSecret();
+        $ceremony = $this->ceremonies->start('fallback', ['user' => $session['user'], 'secret' => $secret]);
+        Http::json([
+            'ceremony' => $ceremony,
+            'qr' => $totp->qrCode($session['user'] . '@' . $this->config->rpId(), $secret),
+            'secret' => $secret,
+            'minPassword' => self::MIN_PASSWORD,
+        ]);
+    }
+
+    /** @param array<string, mixed> $body */
+    private function fallbackFinish(array $body): never
+    {
+        $session = $this->requireSession();
+        $ceremony = $this->ceremonies->take($body['ceremony'] ?? null, 'fallback');
+        if ($ceremony === null || $ceremony['user'] !== $session['user']) {
+            Http::json(['error' => 'This step has expired. Reload the page.'], 403);
+        }
+        $password = $body['password'] ?? null;
+        if (!is_string($password) || mb_strlen($password) < self::MIN_PASSWORD) {
+            Http::json(['error' => 'The password needs at least ' . self::MIN_PASSWORD . ' characters.'], 400);
+        }
+        $slice = (new Totp($this->config))->verify((string) $ceremony['secret'], $body['code'] ?? null);
+        if ($slice === null) {
+            Http::json(['error' => 'Wrong code. Check the time of your phone.'], 400);
+        }
+        $this->users->setFallback($session['user'], password_hash($password, PASSWORD_DEFAULT), (string) $ceremony['secret']);
+        $this->users->useTotpSlice($session['user'], $slice);
+        $this->log->write('fallback-set', $session['user'], $this->ip);
+        Http::json(['ok' => true]);
+    }
+
+    private function logout(): never
+    {
+        $cookie = $_COOKIE[$this->config->cookieName()] ?? null;
+        $session = $this->sessions->get($cookie);
+        $this->sessions->destroy($cookie);
+        Http::clearSessionCookie($this->config);
+        $this->log->write('logout', $session['user'] ?? '-', $this->ip);
+        Http::json(['ok' => true]);
+    }
+
+    private function signIn(string $name, string $event): void
+    {
+        Http::setSessionCookie($this->config, $this->sessions->create($name));
+        $this->log->write($event, $name, $this->ip);
+    }
+
+    /** @return array{id: string, user: string, created: int, expires: int} */
+    private function requireSession(): array
+    {
+        $session = $this->sessions->get($_COOKIE[$this->config->cookieName()] ?? null);
+        if ($session === null || $this->users->find($session['user']) === null) {
+            Http::json(['error' => 'Sign in first.'], 401);
+        }
+        return $session;
+    }
+
+    private function refuseIfBlocked(): void
+    {
+        if ($this->limiter->blocked(RateLimiter::ipKey($this->ip)) || $this->limiter->blocked('all')) {
+            $this->log->write('blocked', '-', $this->ip);
+            Http::json(['error' => 'Too many attempts. Try again later.'], 429);
+        }
+    }
+
+    private function failure(string $event, string $user = '-', ?string $userKey = null): void
+    {
+        $this->limiter->fail(...array_filter([RateLimiter::ipKey($this->ip), 'all', $userKey]));
+        $this->log->write($event, $user, $this->ip);
+    }
+
+    /** @param array<string, mixed> $body */
+    private function binary(array $body, string $field): string
+    {
+        $value = Encoding::base64UrlDecode($body[$field] ?? null);
+        if ($value === null || $value === '') {
+            throw new \InvalidArgumentException("missing $field");
+        }
+        return $value;
+    }
+}

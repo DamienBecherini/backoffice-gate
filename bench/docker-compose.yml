@@ -1,0 +1,21 @@
+# Test bench (see bench/README.md): Apache 2.4 + PHP-FPM 8.3, like a cPanel host. The code is mounted read-only; the
+# document root and the data directory are volumes, filled by bench/e2e.py. Same paths in both containers.
+name: backoffice-gate-bench
+services:
+  php:
+    image: php:8.3-fpm
+    volumes:
+      - ../:/opt/backoffice-gate:ro
+      - site:/var/www/site
+      - data:/var/gate-data
+  web:
+    image: httpd:2.4
+    depends_on: [php]
+    ports: ["127.0.0.1:8081:80"]
+    volumes:
+      - ./httpd.conf:/usr/local/apache2/conf/httpd.conf:ro
+      - site:/var/www/site:ro
+      - data:/var/gate-data:ro
+volumes:
+  site:
+  data:

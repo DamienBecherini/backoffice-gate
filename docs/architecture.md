@@ -119,12 +119,50 @@ configuration, so a VPS).
 ## Cryptography
 
 Only from maintained libraries: passkeys with `report-uri/passkeys-php` (maintained fork of `lbuchs/WebAuthn`, MIT,
-PHP 8.0+), TOTP with `robthree/twofactorauth`.
+PHP 8.0+), TOTP with `robthree/twofactorauth`, QR codes drawn locally with `bacon/bacon-qr-code` (SVG, no third-party
+QR service). Requires PHP 8.2+ with openssl, mbstring and sodium.
+
+## Sign-in (implemented, 05/12/2026)
+
+- **No sign-up page.** `bin/gate user:add <name>` prints a one-time enrollment link, valid 72 h, stored as a SHA-256
+  hash. The token travels in the URL fragment (`#token=…`), which browsers never send to the server: it stays out of
+  access logs; the page removes it from the address bar. `user:link` issues a new one (new device, lost passkey).
+- **Passkey first**: discoverable credential (no user name to type), user verification required (fingerprint, face or
+  PIN), so a passkey is two factors on its own. Attestation `none`.
+- **Fallback, optional, offered right after enrollment**: password (12 characters at least, `password_hash`) plus a TOTP
+  code. A code's time slice can be used once (replay refused).
+- **One-time ceremonies**: every WebAuthn challenge and every TOTP secret being set up is a file in
+  `<data>/ceremonies/`, typed, used once, valid 5 minutes.
+- **API** (`/__gate/api.php`): POST only, JSON only, `Origin` must be the configured origin (a cross-site form cannot
+  send JSON without a CORS preflight, never granted). Generic error messages; a missing account costs the same
+  `password_verify` time as a wrong password.
+- **Rate limits** (`<data>/ratelimit.json`, IP addresses hashed): 5 failures per person per 15 minutes, 10 per address per
+  15 minutes (every method then refused, passkeys included), 100 overall per hour.
+- **Pages**: strict Content-Security-Policy (scripts and styles from the gate only), no framing, no referrer, no cache.
+- **Log**: `<data>/gate.log`, one line per event (sign-in, failure, enrollment, sign-out), IP addresses hashed.
+- **Locks 2 and 3 load no library**: `src/autoload-core.php` registers the gate's own classes only, so the gate never
+  imposes its versions of the libraries above on the application (a WordPress plugin may ship other versions).
+  They let command-line PHP through (WP-CLI, cron): whoever runs it already has the account.
+
+## Data directory
+
+Outside the web root, mode `0711`:
+
+| Path | Content | Mode |
+|---|---|---|
+| `config.php` | settings (origin, site name, protected and public paths, durations) | 0600 |
+| `users.json` | people, passkeys (public keys), password hashes, TOTP secrets, pending enrollments (hashed) | 0600 |
+| `sessions/` | one file per session, named after the cookie | 0711 dir, 0600 files |
+| `ceremonies/` | pending challenges | 0700 |
+| `ratelimit.json`, `gate.log` | | 0600 |
+| `prepend.php` | entry point of locks 2 and 3 | 0644 |
 
 ## Open questions
 
 - Session file names: store a hash of the cookie rather than the cookie itself (Apache expressions offer `sha1()`), so a
-  leaked directory listing gives nothing away?
+  leaked directory listing gives nothing away? Meanwhile, backups of the account should leave out `<data>/sessions/`.
+- TOTP secrets are stored in clear in `users.json` (needed to check codes): a copy of the data directory gives them away,
+  though the password hash is still needed. Encrypt them with a key kept elsewhere (`config.php`)?
 - Behaviour behind LiteSpeed (`.user.ini` and `RewriteCond -f` support).
 - Out of scope for this repository: static export of WordPress, publish trigger, MCP. Those belong to the project that
   uses the gate.

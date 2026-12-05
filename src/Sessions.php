@@ -1,0 +1,99 @@
+<?php
+
+declare(strict_types=1);
+
+namespace BackofficeGate;
+
+/**
+ * Sessions: one file per session in <data>/sessions/, named after the session id (64 hex characters, the cookie
+ * value). Apache only tests that the file exists (lock 1); PHP also reads its expiry (locks 2 and 3).
+ * The directory is mode 0711: the web server can reach a file by name, nobody can list it.
+ */
+final class Sessions
+{
+    public function __construct(private readonly Config $config)
+    {
+    }
+
+    public static function isValidId(mixed $id): bool
+    {
+        return is_string($id) && preg_match('/\A[a-f0-9]{64}\z/', $id) === 1;
+    }
+
+    public function create(string $user): string
+    {
+        $id = bin2hex(random_bytes(32));
+        $now = time();
+        $file = $this->file($id);
+        $data = ['user' => $user, 'created' => $now, 'expires' => $now + (int) $this->config->get('session_duration')];
+        if (file_put_contents($file, json_encode($data), LOCK_EX) === false) {
+            throw new \RuntimeException('cannot write the session file');
+        }
+        chmod($file, 0600);
+        return $id;
+    }
+
+    /** @return array{id: string, user: string, created: int, expires: int}|null  null: no such session, or expired */
+    public function get(mixed $id): ?array
+    {
+        if (!self::isValidId($id)) {
+            return null;
+        }
+        $raw = @file_get_contents($this->file($id));
+        if ($raw === false) {
+            return null;
+        }
+        $data = json_decode($raw, true);
+        if (!is_array($data) || !is_string($data['user'] ?? null) || !is_int($data['expires'] ?? null)
+            || $data['expires'] <= time()) {
+            @unlink($this->file($id));
+            return null;
+        }
+        return ['id' => $id, 'user' => $data['user'], 'created' => (int) ($data['created'] ?? 0),
+            'expires' => $data['expires']];
+    }
+
+    public function destroy(mixed $id): void
+    {
+        if (self::isValidId($id)) {
+            @unlink($this->file($id));
+        }
+    }
+
+    /** @return list<array{id: string, user: string, created: int, expires: int}> live sessions; expired ones are deleted */
+    public function all(): array
+    {
+        $sessions = [];
+        foreach (scandir($this->config->sessionsDir()) ?: [] as $name) {
+            if (self::isValidId($name) && ($session = $this->get($name)) !== null) {
+                $sessions[] = $session;
+            } elseif ($name !== '.' && $name !== '..' && !self::isValidId($name)) {
+                @unlink($this->config->sessionsDir() . '/' . $name);
+            }
+        }
+        return $sessions;
+    }
+
+    /** Deletes expired sessions (run by cron: Apache cannot read a file's age). Returns how many are left. */
+    public function cleanup(): int
+    {
+        return count($this->all());
+    }
+
+    public function destroyUser(string $user): int
+    {
+        $count = 0;
+        foreach ($this->all() as $session) {
+            if ($session['user'] === $user) {
+                $this->destroy($session['id']);
+                $count++;
+            }
+        }
+        return $count;
+    }
+
+    private function file(string $id): string
+    {
+        return $this->config->sessionsDir() . '/' . $id;
+    }
+}

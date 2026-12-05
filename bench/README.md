@@ -1,0 +1,39 @@
+# Test bench
+
+Apache 2.4 + PHP-FPM 8.3 in Docker (like a cPanel host: `.htaccess` allowed, `.user.ini` honoured), a fake back office
+(`site/`: home page, a "plugin" file, a static file, a database backup left in the web root, `/.well-known/`), and an
+end-to-end test with a real browser and a virtual passkey (Playwright, Chromium's WebAuthn virtual authenticator).
+
+## Run
+
+From WSL, Docker running:
+
+```bash
+cd /mnt/d/Webdev/backoffice-gate
+python3 -m venv ~/.venvs/backoffice-gate && ~/.venvs/backoffice-gate/bin/pip install playwright   # once
+~/.venvs/backoffice-gate/bin/playwright install chromium                                          # once
+~/.venvs/backoffice-gate/bin/python bench/e2e.py
+docker compose -f bench/docker-compose.yml down -v
+```
+
+The bench answers on http://localhost:8081 (WebAuthn accepts plain HTTP on `localhost` only).
+
+Unit tests:
+
+```bash
+docker run --rm -u 1000:1000 -v /mnt/d/Webdev/backoffice-gate:/app -w /app php:8.3-fpm vendor/bin/phpunit
+```
+
+## What e2e.py checks
+
+1. Without a session, from outside: home page, PHP file called directly, static file, database backup → sign-in page;
+   `/.well-known/` and the gate's pages open; `bootstrap.php` and `.user.ini` refused; `/__gate/../` resolved; unknown
+   session id and a path in the cookie refused; API calls from another origin or as a form refused.
+2. Enrollment from the one-time link: token removed from the address bar, passkey created, session opened, fallback
+   (password + TOTP) set up, link refused the second time.
+3. Signed in: everything open. Sign out: the old session id is refused by Apache.
+4. Passkey sign-in from a protected page, back to that page.
+5. Fallback sign-in: a code already used is refused (replay), the next one works.
+6. Lock 2 alone (lock 1 block removed): PHP still refused, static files open (expected), then the block is restored.
+7. Command line: sessions listed and ended (Apache refuses at once), people listed.
+8. Rate limits: 5 failures for a person, then 429; 10 failures from an address, then 429 for every method.

@@ -1,0 +1,5 @@
+# The gate's own pages: reachable without a session. Only these files.
+Options -Indexes
+<Files "bootstrap.php">
+    Require all denied
+</Files>

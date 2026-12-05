@@ -1,0 +1,242 @@
+"""End-to-end test of the gate on the Docker bench (Apache + PHP-FPM), with a real browser and a virtual passkey.
+
+    python bench/e2e.py            (from WSL, in a virtualenv with playwright; Docker running)
+
+Starts the bench from scratch, installs the gate (generic profile, lock 2 through .user.ini), then checks:
+locks from outside (HTTP), enrollment with a passkey and the fallback setup, passkey sign-in, fallback sign-in with
+password + TOTP (and replay refused), sign-out, lock 2 alone, session end from the command line, rate limiting.
+"""
+
+import base64
+import hashlib
+import hmac
+import http.client
+import json
+import pathlib
+import re
+import struct
+import subprocess
+import sys
+import time
+
+from playwright.sync_api import sync_playwright
+
+BENCH = pathlib.Path(__file__).resolve().parent
+HOST, PORT = "localhost", 8081
+ORIGIN = f"http://{HOST}:{PORT}"
+GATE = "/opt/backoffice-gate/bin/gate"
+DATA = "/var/gate-data"
+PASSWORD = "correct horse battery staple"
+failures = []
+
+
+def check(label, expected, actual):
+    if expected == actual:
+        print(f"  ok  {label}")
+    else:
+        print(f"  FAIL  {label}: expected {expected!r}, got {actual!r}")
+        failures.append(label)
+
+
+def compose(*args, user=None, check_rc=True):
+    cmd = ["docker", "compose", "-f", str(BENCH / "docker-compose.yml")]
+    if user is not None:
+        cmd += ["exec", "-T", "-u", user, *args]
+    else:
+        cmd += list(args)
+    result = subprocess.run(cmd, capture_output=True, text=True)
+    if check_rc and result.returncode != 0:
+        sys.exit(f"command failed: {' '.join(cmd)}\n{result.stdout}\n{result.stderr}")
+    return result.stdout
+
+
+def php(*args, user="www-data"):
+    return compose("php", *args, user=user)
+
+
+def request(method, path, headers=None, body=None):
+    """One HTTP request, no redirect followed. Returns (status, location, body)."""
+    connection = http.client.HTTPConnection(HOST, PORT, timeout=10)
+    connection.request(method, path, body=body, headers=headers or {})
+    response = connection.getresponse()
+    data = response.read().decode("utf-8", "replace")
+    return response.status, response.getheader("Location") or "", data
+
+
+def totp(secret, at=None):
+    """RFC 6238 code (6 digits, 30 s, SHA-1), to play the authenticator app."""
+    key = base64.b32decode(secret + "=" * (-len(secret) % 8))
+    counter = int((at or time.time()) // 30)
+    digest = hmac.new(key, struct.pack(">Q", counter), hashlib.sha1).digest()
+    offset = digest[-1] & 0x0F
+    return f"{(struct.unpack('>I', digest[offset:offset + 4])[0] & 0x7FFFFFFF) % 1_000_000:06d}"
+
+
+def setup():
+    print("=== bench")
+    compose("down", "-v", check_rc=False)
+    compose("up", "-d")
+    php("sh", "-c", "chown www-data /var/www/site /var/gate-data", user="root")
+    php("sh", "-c", "cp -r /opt/backoffice-gate/bench/site/. /var/www/site/")
+    out = php("php", GATE, "install", "--docroot=/var/www/site", f"--data={DATA}", f"--origin={ORIGIN}",
+              "--site-name=Bench back office", "--prepend")
+    print("  " + out.strip().replace("\n", "\n  "))
+    link = php("php", GATE, "user:add", "alice", "--display=Alice Martin", f"--data={DATA}")
+    match = re.search(r"(http://\S+#token=\S+)", link)
+    if not match:
+        sys.exit("no enrollment link in: " + link)
+    return match.group(1).replace(ORIGIN, "")
+
+
+def check_locks_from_outside():
+    print("=== without a session (HTTP)")
+    login = "/__gate/login.php?next="
+    status, location, _ = request("GET", "/")
+    check("home → sign-in page", (302, f"{ORIGIN}{login}/"), (status, location))
+    check("PHP file called directly → sign-in page", 302, request("GET", "/plugin/direct.php")[0])
+    check("static file → sign-in page", 302, request("GET", "/assets/style.css")[0])
+    check("backup left in the web root → sign-in page", 302, request("GET", "/backup.sql")[0])
+    check("/.well-known/ open", 200, request("GET", "/.well-known/acme-challenge/test.txt")[0])
+    check("sign-in page open", 200, request("GET", "/__gate/login.php")[0])
+    check("gate script open", 200, request("GET", "/__gate/gate.js")[0])
+    check("bootstrap.php refused", 403, request("GET", "/__gate/bootstrap.php")[0])
+    check(".user.ini refused", 403, request("GET", "/.user.ini")[0])
+    check("../ out of /__gate/ → sign-in page", 302, request("GET", "/__gate/../index.php")[0])
+    fake = "gate=" + "a" * 64
+    check("unknown session id → sign-in page", 302, request("GET", "/", {"Cookie": fake})[0])
+    check("path in the cookie → sign-in page", 302, request("GET", "/", {"Cookie": "gate=../../config.php"})[0])
+    json_headers = {"Content-Type": "application/json", "Origin": ORIGIN}
+    check("API: other origin refused", 400, request("POST", "/__gate/api.php?action=login-options",
+                                                     {**json_headers, "Origin": "https://evil.example"}, "{}")[0])
+    check("API: form post refused", 400, request("POST", "/__gate/api.php?action=login-options",
+                                                  {"Content-Type": "application/x-www-form-urlencoded", "Origin": ORIGIN}, "")[0])
+    check("API: bad enrollment token", 403, request("POST", "/__gate/api.php?action=enroll-options", json_headers,
+                                                     json.dumps({"token": "nope"}))[0])
+
+
+def add_virtual_passkey_device(context, page):
+    cdp = context.new_cdp_session(page)
+    cdp.send("WebAuthn.enable")
+    cdp.send("WebAuthn.addVirtualAuthenticator", {"options": {
+        "protocol": "ctap2", "transport": "internal", "hasResidentKey": True,
+        "hasUserVerification": True, "isUserVerified": True, "automaticPresenceSimulation": True,
+    }})
+
+
+def session_cookie(context):
+    return next((c["value"] for c in context.cookies() if c["name"] == "gate"), None)
+
+
+def browser_flows(enroll_path):
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        context = browser.new_context()
+        page = context.new_page()
+        add_virtual_passkey_device(context, page)
+
+        print("=== enrollment")
+        page.goto(ORIGIN + enroll_path)
+        check("token removed from the address bar", f"{ORIGIN}/__gate/enroll.php", page.url)
+        page.fill("#label", "bench laptop")
+        page.click("#passkey-create")
+        page.wait_for_selector("#step-fallback", state="visible", timeout=15000)
+        check("passkey created, session cookie set", 64, len(session_cookie(context) or ""))
+        secret = page.text_content("#secret").strip()
+        page.fill("#fallback-setup input[name=password]", PASSWORD)
+        page.fill("#fallback-setup input[name=code]", totp(secret))
+        setup_code = totp(secret)
+        page.click("#fallback-setup button")
+        page.wait_for_selector("#step-done", state="visible", timeout=10000)
+        check("fallback method saved", True, page.is_visible("#step-done"))
+        check("enrollment link single use", 403, request("POST", "/__gate/api.php?action=enroll-options",
+              {"Content-Type": "application/json", "Origin": ORIGIN},
+              json.dumps({"token": enroll_path.split("token=")[1]}))[0])
+
+        print("=== signed in")
+        cookie = {"Cookie": "gate=" + session_cookie(context)}
+        check("home", (200, "app-index\n"), (lambda r: (r[0], r[2]))(request("GET", "/", cookie)))
+        check("PHP file called directly", 200, request("GET", "/plugin/direct.php", cookie)[0])
+        check("static file", 200, request("GET", "/assets/style.css", cookie)[0])
+
+        print("=== sign out, sign in with the passkey")
+        page.goto(ORIGIN + "/__gate/login.php")
+        page.click("#logout")
+        page.wait_for_selector("#passkey-login")
+        check("signed out: cookie gone", None, session_cookie(context))
+        check("old session id refused by Apache", 302, request("GET", "/", cookie)[0])
+        page.goto(ORIGIN + "/plugin/direct.php")
+        check("redirected to sign-in with next", f"{ORIGIN}/__gate/login.php?next=/plugin/direct.php", page.url)
+        page.click("#passkey-login")
+        page.wait_for_url(ORIGIN + "/plugin/direct.php", timeout=15000)
+        check("back on the page asked for", "plugin-direct", page.text_content("body").strip())
+
+        print("=== fallback sign-in (password + code)")
+        context.clear_cookies()
+        page.goto(ORIGIN + "/__gate/login.php")
+        page.click("summary")
+        page.fill("#fallback-login input[name=user]", "alice")
+        page.fill("#fallback-login input[name=password]", PASSWORD)
+        page.fill("#fallback-login input[name=code]", setup_code)
+        page.click("#fallback-login button")
+        page.wait_for_selector(".message.error")
+        check("code already used: refused", "Sign-in failed.", page.text_content(".message").strip())
+        page.fill("#fallback-login input[name=code]", totp(secret, time.time() + 30))
+        page.click("#fallback-login button")
+        page.wait_for_url(ORIGIN + "/", timeout=10000)
+        check("signed in with the fallback", "app-index", page.text_content("body").strip())
+        cookie = {"Cookie": "gate=" + session_cookie(context)}
+
+        browser.close()
+    return cookie
+
+
+def lock2_alone(cookie):
+    print("=== lock 2 alone (block removed from .htaccess)")
+    php("sh", "-c", "cp /var/www/site/.htaccess /tmp/htaccess && sed -i '/# BEGIN backoffice-gate/,/# END backoffice-gate/d' /var/www/site/.htaccess")
+    status, location, _ = request("GET", "/plugin/direct.php")
+    check("PHP refused by the prepend", (302, "/__gate/login.php?next=/plugin/direct.php"), (status, location))
+    check("POST refused by the prepend", 401, request("POST", "/plugin/direct.php")[0])
+    check("static file open without lock 1 (expected)", 200, request("GET", "/assets/style.css")[0])
+    check("signed in: PHP allowed", 200, request("GET", "/plugin/direct.php", cookie)[0])
+    php("sh", "-c", "cp /tmp/htaccess /var/www/site/.htaccess")
+    check("block restored", 302, request("GET", "/assets/style.css")[0])
+
+
+def command_line(cookie):
+    print("=== command line")
+    check("session listed", True, "alice" in php("php", GATE, "session:list", f"--data={DATA}"))
+    php("php", GATE, "session:end", "alice", f"--data={DATA}")
+    check("session ended → Apache refuses", 302, request("GET", "/", cookie)[0])
+    check("user listed with passkey and fallback", True,
+          bool(re.search(r"alice\s+Alice Martin\s+passkeys: 1\s+fallback: yes", php("php", GATE, "user:list", f"--data={DATA}"))))
+
+
+def rate_limits():
+    print("=== rate limits")
+    headers = {"Content-Type": "application/json", "Origin": ORIGIN}
+    wrong = json.dumps({"user": "alice", "password": "wrong", "code": "000000"})
+    statuses = [request("POST", "/__gate/api.php?action=fallback-login", headers, wrong)[0] for _ in range(6)]
+    check("5 failures for a person, then 429", [403, 403, 403, 403, 429, 429][:len(statuses)], statuses)
+    statuses = [request("POST", "/__gate/api.php?action=fallback-login", headers,
+                        json.dumps({"user": "nobody", "password": "x", "code": "000000"}))[0] for _ in range(6)]
+    check("IP blocked after 10 failures", 429, statuses[-1])
+    check("blocked IP: passkey sign-in refused too", 429,
+          request("POST", "/__gate/api.php?action=login-options", headers, "{}")[0])
+
+
+def main():
+    enroll_path = setup()
+    check_locks_from_outside()
+    cookie = browser_flows(enroll_path)
+    lock2_alone(cookie)
+    command_line(cookie)
+    rate_limits()
+    print()
+    if failures:
+        print(f"{len(failures)} check(s) FAILED: " + ", ".join(failures))
+        sys.exit(1)
+    print("All checks passed.")
+
+
+if __name__ == "__main__":
+    main()

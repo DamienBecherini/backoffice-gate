@@ -1,0 +1,118 @@
+// Gate pages: passkeys through the WebAuthn API, fallback sign-in, enrollment. Talks to /__gate/api.php in JSON.
+'use strict';
+
+const toBuffer = (text) => {
+  const base64 = text.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(text.length / 4) * 4, '=');
+  return Uint8Array.from(atob(base64), (c) => c.charCodeAt(0)).buffer;
+};
+const toText = (buffer) => btoa(String.fromCharCode(...new Uint8Array(buffer)))
+  .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+
+const message = (text, isError = true) => {
+  const box = document.querySelector('.message');
+  box.textContent = text;
+  box.classList.toggle('error', isError);
+};
+
+async function api(action, body = {}) {
+  const response = await fetch('/__gate/api.php?action=' + action, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'same-origin',
+    body: JSON.stringify(body),
+  });
+  const data = await response.json().catch(() => ({ error: 'Unexpected answer from the server.' }));
+  if (!response.ok) throw new Error(data.error || 'Error ' + response.status);
+  return data;
+}
+
+const webAuthnError = (error) => error.name === 'NotAllowedError'
+  ? 'Cancelled, or no passkey for this site on this device.'
+  : error.message;
+
+async function passkeyLogin(next) {
+  const { ceremony, options } = await api('login-options');
+  const publicKey = options.publicKey;
+  publicKey.challenge = toBuffer(publicKey.challenge);
+  (publicKey.allowCredentials || []).forEach((c) => { c.id = toBuffer(c.id); });
+  const credential = await navigator.credentials.get({ publicKey });
+  const r = credential.response;
+  return api('login-finish', {
+    ceremony, next,
+    id: toText(credential.rawId),
+    clientDataJSON: toText(r.clientDataJSON),
+    authenticatorData: toText(r.authenticatorData),
+    signature: toText(r.signature),
+    userHandle: r.userHandle ? toText(r.userHandle) : '',
+  });
+}
+
+async function passkeyCreate(token, label) {
+  const { ceremony, options } = await api('enroll-options', { token });
+  const publicKey = options.publicKey;
+  publicKey.challenge = toBuffer(publicKey.challenge);
+  publicKey.user.id = toBuffer(publicKey.user.id);
+  (publicKey.excludeCredentials || []).forEach((c) => { c.id = toBuffer(c.id); });
+  const credential = await navigator.credentials.create({ publicKey });
+  return api('enroll-finish', {
+    token, ceremony, label,
+    clientDataJSON: toText(credential.response.clientDataJSON),
+    attestationObject: toText(credential.response.attestationObject),
+  });
+}
+
+function onLoginPage() {
+  const next = document.body.dataset.next || '/';
+  const go = (data) => { window.location.assign(data.next || next); };
+  const logout = document.getElementById('logout');
+  if (logout) {
+    logout.addEventListener('click', () => api('logout').then(() => window.location.reload(), (e) => message(e.message)));
+    return;
+  }
+  document.getElementById('passkey-login').addEventListener('click', () => {
+    message('Waiting for your passkey…', false);
+    passkeyLogin(next).then(go, (e) => message(webAuthnError(e)));
+  });
+  document.getElementById('fallback-login').addEventListener('submit', (event) => {
+    event.preventDefault();
+    const form = new FormData(event.target);
+    api('fallback-login', {
+      user: form.get('user'), password: form.get('password'), code: form.get('code'), next,
+    }).then(go, (e) => message(e.message));
+  });
+}
+
+function onEnrollPage() {
+  // The token travels in the fragment (#token=…): browsers never send it to the server, so it stays out of logs.
+  const token = new URLSearchParams(window.location.hash.slice(1)).get('token') || '';
+  if (token) history.replaceState(null, '', window.location.pathname);
+  const show = (id) => document.querySelectorAll('section').forEach((s) => { s.hidden = s.id !== id; });
+  let ceremony = '';
+
+  document.getElementById('passkey-create').addEventListener('click', async () => {
+    if (!token) { message('This link is incomplete. Open the full link you received.'); return; }
+    message('Follow the instructions of your device…', false);
+    try {
+      await passkeyCreate(token, document.getElementById('label').value);
+      const setup = await api('fallback-options');
+      ceremony = setup.ceremony;
+      document.getElementById('qr').src = setup.qr;
+      document.getElementById('secret').textContent = setup.secret;
+      document.getElementById('min-password').textContent = setup.minPassword;
+      message('', false);
+      show('step-fallback');
+    } catch (e) {
+      message(webAuthnError(e));
+    }
+  });
+
+  document.getElementById('fallback-setup').addEventListener('submit', (event) => {
+    event.preventDefault();
+    const form = new FormData(event.target);
+    api('fallback-finish', { ceremony, password: form.get('password'), code: form.get('code') })
+      .then(() => { message('', false); show('step-done'); }, (e) => message(e.message));
+  });
+}
+
+if (document.body.dataset.page === 'login') onLoginPage();
+if (document.body.dataset.page === 'enroll') onEnrollPage();
