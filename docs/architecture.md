@@ -13,8 +13,8 @@ Decided on 05/12/2026, after the test on o2switch (`docs/hosts/o2switch.md`):
 | Lock | Where | Covers | Status |
 |---|---|---|---|
 | **1. Apache** (primary) | `.htaccess`: the session cookie must name an existing session file | every request: PHP files (plugin files called directly included), static files | always; works on any host that allows `.htaccess` |
-| **2. Prepend** | `auto_prepend_file` (`.user.ini`, or the host's PHP settings): PHP runs the gate script before the requested file | every PHP file | where the host allows it: per directory, or account-wide when the account holds only the protected site |
-| **3. Inside the application** | a profile's integration (WordPress: a must-use plugin) | every request that goes through the application, before its plugins and theme load | optional, per profile |
+| **2. Before the application** | `auto_prepend_file` (`.user.ini`, or the host's PHP settings): PHP runs the gate script before the requested file. Where the host does not allow it: one line at the top of the file the application loads first (WordPress: `wp-config.php`) | prepend: every PHP file. Line in the application: every request that loads the application | prepend where the host allows it (per directory, or account-wide when the account holds only the protected site); otherwise the line, for profiles that have such a file |
+| **3. Inside the application** | a profile's integration (WordPress: a must-use plugin) | every request that goes through the application, before its plugins and theme load | optional, per profile; also watches locks 1 and 2 |
 
 The three locks check the same session with the same core code. Lock 1 alone keeps anonymous requests away; locks 2 and 3
 are there for the day lock 1 fails (an application or a plugin rewrites the `.htaccess` and drops the block).
@@ -59,18 +59,44 @@ Protection by path matters: modern applications route everything through one `in
 v1 profiles: `generic` (a whole directory or staging site) and `wordpress`. Each profile ships a list of URLs that must be
 closed and URLs that must stay open, run by the test bench.
 
-### WordPress integration: a must-use plugin
+### WordPress profile
 
-`profiles/wordpress/mu-plugin/`. WordPress loads must-use plugins before regular plugins and the theme, and they cannot
-be deactivated from the admin. It:
+Order in which WordPress runs code, and the lock at each step:
+
+| Step | Lock |
+|---|---|
+| Apache, before PHP | 1. `.htaccess` block |
+| PHP, before the requested file | 2. prepend, where the host allows it |
+| `wp-config.php` | 2. one `require` line at the top, written by the installer (earliest point inside WordPress: before the page cache, must-use plugins and the database) |
+| `advanced-cache.php` (page cache drop-in) | none: **no page cache on a back office** (below) |
+| must-use plugins | 3. the gate's must-use plugin |
+| regular plugins, theme | (behind the three locks) |
+
+**The `wp-config.php` line.** Plugins add constants to `wp-config.php` but do not remove lines; the must-use plugin
+checks that the line is still there and reports when it is not.
+
+**No page cache on a back office.** WordPress loads `advanced-cache.php` when `WP_CACHE` is true, before any plugin, so
+a cache plugin's code would run ahead of lock 3, and a page cache can also serve stale pages to a static export. The
+gate does not overwrite that file (cache plugins write it back, and the gate should not write executable PHP):
+
+- the installer sets `WP_CACHE` to `false` (`wp config set WP_CACHE false --raw`): WordPress then never loads the file,
+  even if it exists;
+- the must-use plugin checks, on admin loads and from the cron, that `WP_CACHE` is false and that there is no
+  `advanced-cache.php`; otherwise it renames the file `advanced-cache.php.disabled-by-gate` (reversible, no code written)
+  and reports a critical issue in Site Health and in the gate's log;
+- object caches (Redis…) and OPcache stay allowed.
+
+**The must-use plugin** (`profiles/wordpress/mu-plugin/`). WordPress loads must-use plugins before regular plugins and the
+theme, and they cannot be deactivated from the admin. It:
 
 - refuses the request without a valid session (lock 3), before any regular plugin's code runs;
 - keeps the `.htaccess` block first whenever WordPress rewrites the file (permalinks), instead of waiting for the cron;
+- watches the `wp-config.php` line and the page cache (above);
 - reports the gate's state in Site Health (locks active, block in place) and offers `wp gate status` (WP-CLI);
 - signs out of the gate when signing out of WordPress.
 
-What it does not cover: plugin files called directly (WordPress is not loaded: lock 1 handles them) and the page-cache
-drop-in `advanced-cache.php`, which WordPress runs before must-use plugins (a back office should have no page cache).
+What the WordPress locks 2 (line) and 3 do not cover: plugin files called directly, which do not load WordPress. Lock 1
+handles them, and the prepend where the host allows it.
 
 ## Machine access
 
