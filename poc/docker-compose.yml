@@ -1,0 +1,20 @@
+# Local bench for the proof of concept (see poc/README.md). Same paths in both containers: Apache tests the session
+# files PHP writes, and PHP-FPM finds the scripts Apache names.
+name: backoffice-gate-poc
+services:
+  php:
+    image: php:8.3-fpm
+    volumes:
+      - ./:/var/www/poc:ro
+      - ./site:/var/www/site
+      - gate-data:/var/www/gate-data
+  web:
+    image: httpd:2.4
+    depends_on: [php]
+    ports: ["127.0.0.1:8080:80"]
+    volumes:
+      - ./docker/httpd.conf:/usr/local/apache2/conf/httpd.conf:ro
+      - ./site:/var/www/site:ro
+      - gate-data:/var/www/gate-data:ro
+volumes:
+  gate-data:
