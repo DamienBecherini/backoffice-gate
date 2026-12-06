@@ -63,6 +63,15 @@ def request(method, path, headers=None, body=None):
     return response.status, response.getheader("Location") or "", data
 
 
+def cache_control(path, headers):
+    """Cache-Control header of a response, to check that protected files are not kept by the browser."""
+    connection = http.client.HTTPConnection(HOST, PORT, timeout=10)
+    connection.request("GET", path, headers=headers)
+    response = connection.getresponse()
+    response.read()
+    return response.getheader("Cache-Control") or ""
+
+
 def totp(secret, at=None):
     """RFC 6238 code (6 digits, 30 s, SHA-1), to play the authenticator app."""
     key = base64.b32decode(secret + "=" * (-len(secret) % 8))
@@ -157,6 +166,9 @@ def browser_flows(enroll_path):
         check("home", (200, "app-index\n"), (lambda r: (r[0], r[2]))(request("GET", "/", cookie)))
         check("PHP file called directly", 200, request("GET", "/plugin/direct.php", cookie)[0])
         check("static file", 200, request("GET", "/assets/style.css", cookie)[0])
+        check("static file not kept by the browser", "private, no-cache", cache_control("/assets/style.css", cookie))
+        check("PHP file not kept by the browser", "private, no-cache", cache_control("/plugin/direct.php", cookie))
+        check("sign-in page names the person", True, "<strong>alice</strong>" in request("GET", "/__gate/login.php", cookie)[2])
 
         print("=== sign out, sign in with the passkey")
         page.goto(ORIGIN + "/__gate/login.php")

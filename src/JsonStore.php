@@ -28,7 +28,11 @@ final class JsonStore
      */
     public function update(callable $change): mixed
     {
-        $lock = fopen($this->file . '.lock', 'c');
+        $lockFile = $this->file . '.lock';
+        $lock = fopen($lockFile, 'c');
+        if ($lock !== false && (fileperms($lockFile) & 0777) !== 0600) {
+            chmod($lockFile, 0600);
+        }
         if ($lock === false || !flock($lock, LOCK_EX)) {
             throw new \RuntimeException("cannot lock {$this->file}");
         }
