@@ -3,3 +3,4 @@ poc/site/.user.ini
 poc/site/.htaccess
 /vendor/
 .phpunit.result.cache
+__pycache__/
