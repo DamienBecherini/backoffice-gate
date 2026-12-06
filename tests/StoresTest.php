@@ -141,6 +141,29 @@ final class StoresTest extends TestCase
         self::assertSame('alice', $users->findPasskey(Encoding::base64UrlEncode('cred'))[0]);
     }
 
+    public function testRemoveOnePasskeyOrReset(): void
+    {
+        $users = new Users($this->config);
+        $users->add('alice', 'Alice');
+        foreach (['phone', 'laptop', 'key'] as $label) {
+            $users->addPasskey('alice', Encoding::base64UrlEncode($label), 'PEM', 0, $label);
+        }
+        self::assertNull($users->removePasskey('alice', 4));
+        self::assertNull($users->removePasskey('alice', 0));
+        self::assertSame('laptop', $users->removePasskey('alice', 2));
+        self::assertNull($users->findPasskey(Encoding::base64UrlEncode('laptop')));
+        self::assertSame(['phone', 'key'], array_column($users->find('alice')['passkeys'], 'label'));
+
+        $users->setFallback('alice', password_hash('x', PASSWORD_DEFAULT), 'SECRET');
+        self::assertTrue($users->resetCredentials('alice'));
+        $alice = $users->find('alice');
+        self::assertSame([], $alice['passkeys']);
+        self::assertArrayNotHasKey('totp_secret', $alice);
+        self::assertArrayNotHasKey('password_hash', $alice);
+        self::assertNull($users->findPasskey(Encoding::base64UrlEncode('phone')));
+        self::assertFalse($users->resetCredentials('bob'));
+    }
+
     public function testInvalidNamesRefused(): void
     {
         $this->expectException(\InvalidArgumentException::class);

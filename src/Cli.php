@@ -15,6 +15,10 @@ final class Cli
           user:link <name>                          new enrollment link (new device, lost passkey)
           user:list
           user:remove <name>                        remove a person and end their sessions
+          user:reset <name>                         lost device: remove all their passkeys and the backup method, end
+                                                    their sessions, print a new enrollment link
+          passkey:list <name>                       their passkeys, numbered
+          passkey:remove <name> <number>            remove one passkey and end their sessions
           session:list
           session:end <name>                        end all sessions of a person
           token:add <name> --paths=/a/*,/b/* --methods=GET,POST [--days=90]
@@ -83,6 +87,42 @@ final class Cli
                     $log->write('user-removed', $name);
                     echo $found ? "Removed $name ($ended session(s) ended).\n" : "No such person: $name\n";
                     return $found ? 0 : 1;
+                case 'user:reset':
+                    $name = self::argument($args);
+                    if (!$users->resetCredentials($name)) {
+                        echo "No such person: $name\n";
+                        return 1;
+                    }
+                    $ended = $sessions->destroyUser($name);
+                    $log->write('user-reset', $name);
+                    echo "Passkeys and backup method of $name removed, $ended session(s) ended.\n";
+                    $token = $users->newEnrollment($name);
+                    $log->write('enrollment-link', $name);
+                    self::printLink($config, $name, $token);
+                    return 0;
+                case 'passkey:list':
+                    $name = self::argument($args);
+                    $user = $users->find($name) ?? throw new \InvalidArgumentException("no such person: $name");
+                    foreach ($user['passkeys'] ?? [] as $i => $passkey) {
+                        printf("%d  %-30s created %s, last used %s\n", $i + 1, $passkey['label'] !== '' ? $passkey['label'] : '(no name)',
+                            date('Y-m-d', (int) $passkey['created']), $passkey['last_used'] ? date('Y-m-d H:i', (int) $passkey['last_used']) : 'never');
+                    }
+                    return 0;
+                case 'passkey:remove':
+                    $name = self::argument($args);
+                    $number = $args[1] ?? '';
+                    if (preg_match('/\A[1-9][0-9]*\z/', $number) !== 1) {
+                        throw new \InvalidArgumentException('missing <number>: see passkey:list');
+                    }
+                    $label = $users->removePasskey($name, (int) $number);
+                    if ($label === null) {
+                        echo "No passkey $number for $name (see passkey:list).\n";
+                        return 1;
+                    }
+                    $ended = $sessions->destroyUser($name);
+                    $log->write('passkey-removed', $name);
+                    echo "Passkey $number" . ($label !== '' ? " ($label)" : '') . " of $name removed, $ended session(s) ended.\n";
+                    return 0;
                 case 'session:list':
                     foreach ($sessions->all() as $session) {
                         printf("%-20s since %s, until %s\n", $session['user'], date('Y-m-d H:i', $session['created']), date('Y-m-d H:i', $session['expires']));

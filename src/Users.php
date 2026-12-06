@@ -163,6 +163,32 @@ final class Users
         });
     }
 
+    /** Removes one passkey (1 = the first, as passkey:list numbers them). Returns its label, or null if none. */
+    public function removePasskey(string $name, int $number): ?string
+    {
+        return $this->store->update(function (array &$data) use ($name, $number): ?string {
+            $passkey = $data['users'][$name]['passkeys'][$number - 1] ?? null;
+            if ($number < 1 || !is_array($passkey)) {
+                return null;
+            }
+            array_splice($data['users'][$name]['passkeys'], $number - 1, 1);
+            return (string) ($passkey['label'] ?? '');
+        });
+    }
+
+    /** Lost device: removes every passkey and the backup method. False if the person does not exist. */
+    public function resetCredentials(string $name): bool
+    {
+        return $this->store->update(function (array &$data) use ($name): bool {
+            if (!isset($data['users'][$name])) {
+                return false;
+            }
+            $data['users'][$name]['passkeys'] = [];
+            unset($data['users'][$name]['password_hash'], $data['users'][$name]['totp_secret'], $data['users'][$name]['totp_last_slice']);
+            return true;
+        });
+    }
+
     /**
      * Records the TOTP time slice just used. False if it was already used or older (replayed code).
      */

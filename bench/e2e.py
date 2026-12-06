@@ -249,6 +249,7 @@ def command_line(cookie):
     check("session ended → Apache refuses", 302, request("GET", "/", cookie)[0])
     check("user listed with passkey and fallback", True,
           bool(re.search(r"alice\s+Alice Martin\s+passkeys: 1\s+fallback: yes", php("php", GATE, "user:list", f"--data={DATA}"))))
+    check("passkey listed with its name", True, "1  bench laptop" in php("php", GATE, "passkey:list", "alice", f"--data={DATA}"))
 
 
 def tokens():
@@ -339,6 +340,17 @@ def french():
     check("API message in French", (403, "Ce lien a déjà servi ou a expiré. Demandez-en un nouveau."), (status, json.loads(data)["error"]))
 
 
+def lost_device():
+    print("=== lost device: one passkey removed, then everything reset")
+    out = php("php", GATE, "passkey:remove", "alice", "1", f"--data={DATA}")
+    check("passkey removed by number", True, out.startswith("Passkey 1 (bench laptop) of alice removed"))
+    check("no passkey left", True, "passkeys: 0  fallback: yes" in php("php", GATE, "user:list", f"--data={DATA}"))
+    out = php("php", GATE, "user:reset", "alice", f"--data={DATA}")
+    check("reset prints a new enrollment link", True, "#token=" in out)
+    check("backup method gone, enrollment pending", True,
+          "passkeys: 0  fallback: no  (enrollment pending)" in php("php", GATE, "user:list", f"--data={DATA}"))
+
+
 def main():
     enroll_path = setup()
     check_locks_from_outside()
@@ -349,6 +361,7 @@ def main():
     cron_and_doctor()
     french()
     rate_limits()
+    lost_device()
     print()
     if failures:
         print(f"{len(failures)} check(s) FAILED: " + ", ".join(failures))
