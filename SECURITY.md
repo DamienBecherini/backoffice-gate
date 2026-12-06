@@ -16,8 +16,8 @@ Please do not open a public issue, pull request or discussion for a vulnerabilit
 Useful in a report: what an attacker can do, the steps or a proof of concept, the host or the test bench used
 (`bench/`), the version (commit).
 
-This project is maintained by one person. You can expect a first answer within 14 days, and a fix or a clear plan once
-the report is confirmed. Fixed vulnerabilities are described in the release notes, with credit if you wish.
+This project is maintained by one person, on a best-effort basis: there is no guaranteed response time. Fixed
+vulnerabilities are described in the release notes, with credit if you wish.
 
 ## In scope
 
