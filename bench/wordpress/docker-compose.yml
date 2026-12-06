@@ -1,0 +1,49 @@
+# WordPress test bench (see bench/README.md): MariaDB, WordPress on PHP-FPM 8.3, Apache 2.4 like a cPanel host, and
+# WP-CLI. The gate's code is mounted read-only; WordPress files and the data directory are volumes, filled by
+# bench/e2e_wordpress.py. Database credentials below are bench-only values.
+name: backoffice-gate-bench-wp
+services:
+  db:
+    image: mariadb:11
+    environment:
+      MARIADB_DATABASE: wp
+      MARIADB_USER: wp
+      MARIADB_PASSWORD: bench-only
+      MARIADB_RANDOM_ROOT_PASSWORD: "1"
+  php:
+    image: wordpress:php8.3-fpm
+    depends_on: [db]
+    environment:
+      WORDPRESS_DB_HOST: db
+      WORDPRESS_DB_USER: wp
+      WORDPRESS_DB_PASSWORD: bench-only
+      WORDPRESS_DB_NAME: wp
+    volumes:
+      - ../../:/opt/backoffice-gate:ro
+      - wp:/var/www/html
+      - data:/var/gate-data
+  cli:
+    image: wordpress:cli-php8.3
+    user: "33:33"
+    profiles: [tools]
+    environment:
+      WORDPRESS_DB_HOST: db
+      WORDPRESS_DB_USER: wp
+      WORDPRESS_DB_PASSWORD: bench-only
+      WORDPRESS_DB_NAME: wp
+      HOME: /tmp
+    volumes:
+      - ../../:/opt/backoffice-gate:ro
+      - wp:/var/www/html
+      - data:/var/gate-data
+  web:
+    image: httpd:2.4
+    depends_on: [php]
+    ports: ["127.0.0.1:8082:80"]
+    volumes:
+      - ./httpd.conf:/usr/local/apache2/conf/httpd.conf:ro
+      - wp:/var/www/html:ro
+      - data:/var/gate-data:ro
+volumes:
+  wp:
+  data:

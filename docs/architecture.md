@@ -27,7 +27,8 @@ a cookie can never point elsewhere on the disk, and a copy of the directory (a b
 
 When the application sends a request on internally (front controller: WordPress permalinks send `/wp-json/…` to
 `index.php`), Apache runs the rules again on the new path: a request already let through stays let through
-(`REDIRECT_GATE_OK`, an environment variable no client can set).
+(`REDIRECT_GATE_OK`), and so does a public one (`REDIRECT_GATE_PUBLIC`: a missing file under `/.well-known/` gets the
+application's 404, not the sign-in page). No client can set these environment variables.
 
 Apache cannot read a file's age: expiry is enforced by locks 2 and 3 when present, and always by a cleanup (cron) which
 deletes expired session files; with lock 1 alone, a session can outlive its duration by at most the cron interval.
@@ -96,14 +97,28 @@ gate does not overwrite that file (cache plugins write it back, and the gate sho
   and reports a critical issue in Site Health and in the gate's log;
 - object caches (Redis…) and OPcache stay allowed.
 
+**WordPress's own cron.** WordPress runs its scheduled tasks (scheduled posts, updates) by calling `wp-cron.php` over
+HTTP, without a session: the gate refuses it. The installer sets `DISABLE_WP_CRON` to `true`; the host's cron runs
+`php <docroot>/wp-cron.php` every few minutes (the command line goes through the gate).
+
 **The must-use plugin** (`profiles/wordpress/mu-plugin/`). WordPress loads must-use plugins before regular plugins and the
 theme, and they cannot be deactivated from the admin. It:
 
-- refuses the request without a valid session (lock 3), before any regular plugin's code runs;
-- keeps the `.htaccess` block first whenever WordPress rewrites the file (permalinks), instead of waiting for the cron;
-- watches the `wp-config.php` line and the page cache (above);
-- reports the gate's state in Site Health (locks active, block in place) and offers `wp gate status` (WP-CLI);
+- refuses the request without a valid session or a token in scope (lock 3), before any regular plugin's code runs;
+- on every load that gets through (WP-CLI included), puts the `.htaccess` block back first when it is missing or no
+  longer first (a plugin or WordPress rewrote the file), and sets `advanced-cache.php` aside; both are logged;
+- reports in Site Health and with `wp gate status`: block first, `wp-config.php` line first, `WP_CACHE` false, no
+  `advanced-cache.php`, `DISABLE_WP_CRON`. It does not rewrite `wp-config.php` itself: `bin/gate install` does;
 - signs out of the gate when signing out of WordPress.
+
+**Installation**: `bin/gate install --profile=wordpress …` also writes the `wp-config.php` line (first, checked with
+`php -l` before writing; the original is copied to the data directory, never next to it), the two constants, and the
+must-use plugin's loader in `wp-content/mu-plugins/`. Running it again puts everything back.
+
+Implemented and tested on 06/12/2026 on a real WordPress (bench, `bench/e2e_wordpress.py`): every entry point closed
+(`wp-admin`, `wp-login.php`, REST API in both forms, `xmlrpc.php`, `wp-cron.php`, plugin files, uploads, `readme.html`,
+pages), lock 2 alone and lock 3 alone, WordPress sign-in and Site Health behind the gate, sign-out, page cache, block
+restored, REST token.
 
 What the WordPress locks 2 (line) and 3 do not cover: plugin files called directly, which do not load WordPress. Lock 1
 handles them, and the prepend where the host allows it.

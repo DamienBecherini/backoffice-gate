@@ -41,7 +41,8 @@ final class InstallerTest extends TestCase
             $block);
         self::assertStringContainsString("RewriteCond %{ENV:REDIRECT_GATE_OK} =1\nRewriteRule ^ - [E=GATE_OK:1]", $block);
         self::assertStringContainsString('RewriteCond %{REQUEST_URI} ^(?:/.*)$', $block);
-        self::assertStringContainsString('RewriteCond %{REQUEST_URI} !^(?:/\.well\-known/.*)$', $block);
+        self::assertStringContainsString("RewriteCond %{REQUEST_URI} ^(?:/\\.well\\-known/.*)\$ [OR]\nRewriteCond %{ENV:REDIRECT_GATE_PUBLIC} =1\nRewriteRule ^ - [E=GATE_PUBLIC:1]", $block);
+        self::assertStringContainsString("RewriteCond %{ENV:GATE_OK} !=1\nRewriteCond %{ENV:GATE_PUBLIC} !=1\n", $block);
         self::assertStringContainsString("<IfModule !mod_rewrite.c>\n    Require all denied", $block);
         self::assertStringNotContainsString('[L]', str_replace('[R=302,L,QSD]', '', $block), 'a valid session must not stop the rules that follow');
     }
@@ -75,6 +76,30 @@ final class InstallerTest extends TestCase
         }
         $this->expectException(\InvalidArgumentException::class);
         Installer::htaccessBlock(Config::fromArray("/home/u/it's", ['origin' => 'https://cms.example.com']));
+    }
+
+    public function testWpConfigLineFirstAndConstants(): void
+    {
+        $wpConfig = "<?php\n/** The base configuration for WordPress */\ndefine( 'DB_NAME', 'wp' );\ndefine('WP_CACHE', true); // Added by a cache plugin\n\$table_prefix = 'wp_';\n";
+        $result = Installer::wpConfigWithGate($wpConfig, '/home/u/gate-data/prepend.php');
+        $lines = explode("\n", $result);
+        self::assertSame('<?php', $lines[0]);
+        self::assertSame("require_once '/home/u/gate-data/prepend.php'; // backoffice-gate: lock 2 (bin/gate install): keep it first", $lines[1]);
+        self::assertStringContainsString("define( 'WP_CACHE', false ); // backoffice-gate", $result);
+        self::assertStringNotContainsString("define('WP_CACHE', true)", $result);
+        self::assertStringContainsString("define( 'DISABLE_WP_CRON', true ); // backoffice-gate", $result);
+        self::assertStringContainsString("define( 'DB_NAME', 'wp' );\n", $result);
+        self::assertSame($result, Installer::wpConfigWithGate($result, '/home/u/gate-data/prepend.php'), 'idempotent');
+
+        $moved = Installer::wpConfigWithGate("<?php\ndefine('A', 1);\n" . $lines[1] . "\n", '/new/prepend.php');
+        self::assertSame(1, substr_count($moved, 'lock 2'));
+        self::assertStringStartsWith("<?php\nrequire_once '/new/prepend.php';", $moved);
+    }
+
+    public function testWpConfigMustStartWithPhp(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        Installer::wpConfigWithGate("\n<?php\n", '/p.php');
     }
 
     public function testHttpUsesAPlainCookieName(): void

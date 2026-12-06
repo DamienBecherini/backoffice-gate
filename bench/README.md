@@ -19,6 +19,18 @@ docker compose -f bench/docker-compose.yml down -v
 
 The bench answers on http://localhost:8081 (WebAuthn accepts plain HTTP on `localhost` only).
 
+WordPress (MariaDB, WordPress on PHP-FPM, Apache, WP-CLI; answers on http://localhost:8082):
+
+```bash
+~/.venvs/backoffice-gate/bin/python bench/e2e_wordpress.py
+docker compose -f bench/wordpress/docker-compose.yml --profile tools down -v
+```
+
+It installs WordPress with pretty permalinks, then the gate with `--profile=wordpress`, and checks the `wp-config.php`
+line and constants, every WordPress entry point without a session, lock 2 alone and lock 3 alone, a session through the
+front controller, WordPress sign-in and Site Health in a browser, sign-out, the page cache set aside, the `.htaccess`
+block restored, a token on the REST API, `wp-cron.php` from the command line.
+
 Unit tests:
 
 ```bash

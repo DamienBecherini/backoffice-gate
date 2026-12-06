@@ -59,6 +59,9 @@ final class Installer
         $this->writeFile("$data/install.json", json_encode(['docroot' => $docroot], JSON_UNESCAPED_SLASHES) . "\n", 0600);
         self::writeHtaccess($docroot, $config);
         $this->notes[] = ".htaccess: lock 1, first in $docroot/.htaccess";
+        if (($options['profile'] ?? 'generic') === 'wordpress') {
+            $this->installWordPress($docroot, $data);
+        }
         if (!empty($options['prepend'])) {
             $this->writeFile("$docroot/.user.ini", "; backoffice-gate: lock 2 (bin/gate install --prepend)\nauto_prepend_file = \"$data/prepend.php\"\n", 0644);
             $this->notes[] = ".user.ini: lock 2 (auto_prepend_file) — check with a request that the host honours it";
@@ -106,11 +109,16 @@ final class Installer
             'RewriteCond %{ENV:REDIRECT_GATE_OK} =1',
             'RewriteRule ^ - [E=GATE_OK:1]',
             ...$tokenRules,
+            '# Public paths (certificate renewal, the profile\'s public paths), also once the application sent them on to',
+            '# index.php: let through without a session.',
+            "RewriteCond %{REQUEST_URI} ^$public$ [OR]",
+            'RewriteCond %{ENV:REDIRECT_GATE_PUBLIC} =1',
+            'RewriteRule ^ - [E=GATE_PUBLIC:1]',
             '# No session: protected paths go to the sign-in page.',
             'RewriteCond %{ENV:GATE_OK} !=1',
+            'RewriteCond %{ENV:GATE_PUBLIC} !=1',
             'RewriteCond %{REQUEST_URI} !^/__gate/',
             "RewriteCond %{REQUEST_URI} ^$protect$",
-            "RewriteCond %{REQUEST_URI} !^$public$",
             'RewriteRule ^(.*)$ /__gate/login.php?next=/$1 [R=302,L,QSD]',
             '</IfModule>',
             '# Responses to a session: the browser must ask again every time (304 when unchanged), so nothing seen during',
@@ -207,6 +215,79 @@ final class Installer
 
             PHP, 0644);
         $this->notes[] = "sign-in pages: $target/";
+    }
+
+    /** Text the wp-config.php line carries; the must-use plugin looks for it. */
+    public const WP_CONFIG_MARK = 'backoffice-gate: lock 2';
+
+    /**
+     * WordPress profile: one line at the top of wp-config.php (lock 2), WP_CACHE false, DISABLE_WP_CRON true, and the
+     * must-use plugin's loader (lock 3). A copy of the original wp-config.php goes to the data directory, never next to
+     * it (the web root would serve it).
+     */
+    private function installWordPress(string $docroot, string $data): void
+    {
+        $wpConfig = is_file("$docroot/wp-config.php") ? "$docroot/wp-config.php"
+            : (is_file(dirname($docroot) . '/wp-config.php') ? dirname($docroot) . '/wp-config.php'
+            : throw new \InvalidArgumentException("no wp-config.php in $docroot or above it"));
+        $original = (string) file_get_contents($wpConfig);
+        if (!is_file("$data/wp-config.php.before-gate")) {
+            $this->writeFile("$data/wp-config.php.before-gate", $original, 0600);
+        }
+        $updated = self::wpConfigWithGate($original, "$data/prepend.php");
+        if ($updated !== $original) {
+            $tmp = "$data/wp-config.php.gate-tmp";
+            $this->writeFile($tmp, $updated, 0600);
+            exec(escapeshellarg(PHP_BINARY) . ' -l ' . escapeshellarg($tmp) . ' 2>&1', $output, $status);
+            unlink($tmp);
+            if ($status !== 0) {
+                throw new \RuntimeException("wp-config.php would not be valid PHP after the change; left as it was:\n" . implode("\n", $output));
+            }
+            $mode = fileperms($wpConfig) & 0777;
+            if (file_put_contents($wpConfig, $updated) === false) {
+                throw new \RuntimeException("cannot write $wpConfig");
+            }
+            chmod($wpConfig, $mode);
+        }
+        $this->notes[] = "wp-config.php: lock 2 line first, WP_CACHE false, DISABLE_WP_CRON true ($wpConfig; original copy in $data)";
+
+        $muPlugins = "$docroot/wp-content/mu-plugins";
+        if (!is_dir($muPlugins) && !mkdir($muPlugins, 0755, true)) {
+            throw new \RuntimeException("cannot create $muPlugins");
+        }
+        $dataExport = var_export($data, true);
+        $code = var_export($this->codeDir, true);
+        $this->writeFile("$muPlugins/backoffice-gate.php", <<<PHP
+            <?php
+            /*
+             * Plugin Name: backoffice-gate
+             * Description: Lock 3 of backoffice-gate: no request without a session reaches WordPress's plugins. Also keeps the .htaccess block and the page cache in check. Written by bin/gate install.
+             */
+            defined('GATE_DATA') || define('GATE_DATA', $dataExport);
+            require_once $code . '/src/autoload-core.php';
+            require_once $code . '/profiles/wordpress/mu-plugin/backoffice-gate.php';
+
+            PHP, 0644);
+        $this->notes[] = "must-use plugin: $muPlugins/backoffice-gate.php (lock 3)";
+        $this->notes[] = "host cron, every 5 minutes: php $docroot/wp-cron.php   (WordPress's own cron goes through HTTP, which the gate refuses)";
+    }
+
+    /** wp-config.php with the gate's line first and the two constants set; unchanged when already so. */
+    public static function wpConfigWithGate(string $content, string $prepend): string
+    {
+        if (!str_starts_with($content, '<?php')) {
+            throw new \InvalidArgumentException('wp-config.php does not start with <?php');
+        }
+        $line = 'require_once ' . var_export($prepend, true) . '; // ' . self::WP_CONFIG_MARK . ' (bin/gate install): keep it first';
+        $lines = preg_split('/\R/', $content);
+        $lines = array_values(array_filter($lines, fn (string $l): bool => !str_contains($l, self::WP_CONFIG_MARK)));
+        $body = implode("\n", array_slice($lines, 1));
+        foreach (['WP_CACHE' => 'false', 'DISABLE_WP_CRON' => 'true'] as $constant => $value) {
+            $define = "define( '$constant', $value ); // backoffice-gate (bin/gate install)";
+            $pattern = '/^[ \t]*define\(\s*[\'"]' . $constant . '[\'"]\s*,[^;]*\);[^\n]*$/m';
+            $body = preg_match($pattern, $body) === 1 ? preg_replace($pattern, $define, $body, 1) : $define . "\n" . $body;
+        }
+        return rtrim($lines[0]) . "\n" . $line . "\n" . $body;
     }
 
     /** Rewrites the lock 1 block of an installed site (after a token change), from <data>/install.json. */
