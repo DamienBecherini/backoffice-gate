@@ -38,6 +38,8 @@ listed and run; the host's firewall let the calls through.
 |---|---|
 | No token, or a token altered, expired or revoked | the gate sends it to the sign-in page (302); WordPress never runs |
 | A token outside its paths (`/wp-admin/`) or with another method (`PUT`) | the same |
+| A token whose request asks to be treated as another method (`_method=…`, `X-HTTP-Method-Override`) | the same |
+| A token whose request names another REST route in `rest_route` (WordPress reads it before the address) | refused by the must-use plugin (403), logged `token-out-of-scope` |
 | A valid token, no application password | WordPress refuses it (401) |
 | A valid token and application password | MCP works, with the rights of the agent's WordPress user |
 

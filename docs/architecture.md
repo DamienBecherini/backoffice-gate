@@ -26,9 +26,15 @@ first (64 hex characters), then computes the SHA-1 in an Apache expression (`Rew
 a cookie can never point elsewhere on the disk, and a copy of the directory (a backup) holds no usable cookie.
 
 When the application sends a request on internally (front controller: WordPress permalinks send `/wp-json/…` to
-`index.php`), Apache runs the rules again on the new path: a request already let through stays let through
-(`REDIRECT_GATE_OK`), and so does a public one (`REDIRECT_GATE_PUBLIC`: a missing file under `/.well-known/` gets the
-application's 404, not the sign-in page). No client can set these environment variables.
+`index.php`), Apache runs the rules again on the new path: a request already let through by a session or a token stays
+let through (`REDIRECT_GATE_OK`; no client can set this environment variable). A public path does **not**: behind a
+front controller the address says nothing about what runs (`/.well-known/x?rest_route=/wp/v2/users` is WordPress's REST
+API), so a missing file under a public path goes to the sign-in page, never to the application.
+
+The decision is written twice in the block. As rewrite rules, which also set the environment variables. And as one
+expression in an `<If>` section: Apache does not merge rewrite rules, so a directory whose own `.htaccess` has rewrite
+rules, or `RewriteEngine Off`, drops the root's rules for everything below it; sections are merged, and applied last.
+`bin/gate doctor` checks this on the host with a temporary directory.
 
 Apache cannot read a file's age: expiry is enforced by locks 2 and 3 when present, and always by `bin/gate cron`, which
 deletes expired session files; with lock 1 alone, a session can outlive its duration by at most the cron interval.
@@ -46,7 +52,10 @@ static files without `Cache-Control`.
 
 - `/.well-known/` — certificate renewal (cPanel AutoSSL, Let's Encrypt). Blocking it takes the site down within 3 months.
 - The gate's own pages and assets (`/__gate/`).
-- Whatever the profile declares (tracking endpoint of Matomo, payment webhooks…).
+
+Public paths are for **files that exist**, served by Apache as they are. The locks in PHP know no public path: no PHP
+runs without a session or a token, the gate's own pages aside, and those are recognised by the script file, not by the
+address. A public endpoint in PHP (a tracking endpoint, a payment webhook) is not supported yet.
 
 ## Profiles
 
@@ -180,9 +189,15 @@ lacks them: o2switch has no sodium and passkeys work).
   `<data>/ceremonies/`, typed, used once, valid 5 minutes.
 - **API** (`/__gate/api.php`): POST only, JSON only, `Origin` must be the configured origin (a cross-site form cannot
   send JSON without a CORS preflight, never granted). Generic error messages; a missing account costs the same
-  `password_verify` time as a wrong password.
-- **Rate limits** (`<data>/ratelimit.json`, IP addresses hashed): 5 failures per person per 15 minutes, 10 per address per
-  15 minutes (every method then refused, passkeys included), 100 overall per hour.
+  `password_verify` time as a wrong password (a hash at today's cost, kept in `<data>/dummy.hash`).
+- **Rate limits** (`<data>/ratelimit.json`, IP addresses hashed): 5 failures per name per 15 minutes (counted the same
+  whether the account exists or not), 10 per address per 15 minutes (every method then refused from that address,
+  passkeys included), 100 overall per hour for password and code only: passkeys cannot be guessed, and a limit over all
+  addresses on them would let anyone keep everybody out.
+- **Passkeys**: the origin in the browser's answer must be the gate's exact origin (the library alone would accept its
+  subdomains, as WebAuthn allows).
+- **Backup method**: setting it up, or replacing it, asks for a sign-in less than 30 minutes old, so a stolen session
+  cannot be turned into a lasting access.
 - **Pages**: strict Content-Security-Policy (scripts and styles from the gate only), no framing, no referrer, no cache.
 - **Log**: `<data>/gate.log`, one line per event (sign-in, failure, enrollment, sign-out), IP addresses hashed.
 - **Locks 2 and 3 load no library**: `src/autoload-core.php` registers the gate's own classes only, so the gate never

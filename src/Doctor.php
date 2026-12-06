@@ -41,6 +41,7 @@ final class Doctor
         $wellKnownDir = "$docroot/.well-known";
         $createdWellKnown = !is_dir($wellKnownDir) && mkdir($wellKnownDir, 0755);
         $wellKnown = "/.well-known/gate-doctor-$id.txt";
+        $offDir = "/gate-doctor-$id";
         $sessions = new Sessions($this->config);
         $tokens = new Tokens($this->config);
         $session = null;
@@ -49,6 +50,9 @@ final class Doctor
             file_put_contents($docroot . $static, "gate-doctor\n");
             file_put_contents($docroot . $php, "<?php echo class_exists('BackofficeGate\\\\Gate', false) ? 'gate-loaded' : 'gate-not-loaded';\n");
             file_put_contents($docroot . $wellKnown, "gate-doctor\n");
+            mkdir($docroot . $offDir, 0755);
+            file_put_contents("$docroot$offDir/.htaccess", "RewriteEngine Off\n");
+            file_put_contents("$docroot$offDir/file.txt", "gate-doctor\n");
             $session = $sessions->create(self::NAME);
             $cookie = ['Cookie: ' . $this->config->cookieName() . "=$session"];
             $tokens->revoke(self::NAME);
@@ -66,8 +70,16 @@ final class Doctor
                 $results[] = ["no session: $label → sign-in page", $r['status'] === 302 && str_contains($r['location'], '/__gate/login.php'),
                     'HTTP ' . $r['status']];
             }
+            $r = $this->get("$offDir/file.txt");
+            $results[] = ['no session: a directory whose .htaccess switches rewriting off → sign-in page (<If> section)',
+                $r['status'] === 302 && str_contains($r['location'], '/__gate/login.php'), 'HTTP ' . $r['status']];
+            $r = $this->get('/.well-known/gate-doctor-missing?rest_route=/');
+            $results[] = ['no session: missing file under /.well-known/ → not the application', in_array($r['status'], [302, 404], true),
+                'HTTP ' . $r['status']];
             $r = $this->get($wellKnown);
             $results[] = ['no session: /.well-known/ open (certificate renewal)', $r['status'] === 200, 'HTTP ' . $r['status']];
+            $r = $this->get("$offDir/file.txt", $cookie);
+            $results[] = ['session: that directory open', $r['status'] === 200, 'HTTP ' . $r['status']];
             $r = $this->get($static, $cookie);
             $results[] = ['session: static file open', $r['status'] === 200, 'HTTP ' . $r['status']];
             $results[] = ['session: not kept by the browser (Cache-Control)', str_contains($r['cache-control'], 'no-cache'),
@@ -88,6 +100,9 @@ final class Doctor
             @unlink($docroot . $static);
             @unlink($docroot . $php);
             @unlink($docroot . $wellKnown);
+            @unlink("$docroot$offDir/.htaccess");
+            @unlink("$docroot$offDir/file.txt");
+            @rmdir($docroot . $offDir);
             if ($createdWellKnown) {
                 @rmdir($wellKnownDir);
             }

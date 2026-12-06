@@ -41,7 +41,15 @@ final class InstallerTest extends TestCase
             $block);
         self::assertStringContainsString("RewriteCond %{ENV:REDIRECT_GATE_OK} =1\nRewriteRule ^ - [E=GATE_OK:1]", $block);
         self::assertStringContainsString('RewriteCond %{REQUEST_URI} ^(?:/.*)$', $block);
-        self::assertStringContainsString("RewriteCond %{REQUEST_URI} ^(?:/\\.well\\-known/.*)\$ [OR]\nRewriteCond %{ENV:REDIRECT_GATE_PUBLIC} =1\nRewriteRule ^ - [E=GATE_PUBLIC:1]", $block);
+        self::assertStringContainsString("RewriteCond %{REQUEST_URI} ^(?:/\\.well\\-known/.*)\$\nRewriteRule ^ - [E=GATE_PUBLIC:1]", $block);
+        self::assertStringNotContainsString('REDIRECT_GATE_PUBLIC', $block, 'a public path must not reach the front controller without a session');
+        self::assertStringContainsString("RewriteEngine On\n", $block);
+        // The decision once more in an <If> section, which a directory's own .htaccess cannot drop.
+        self::assertStringContainsString("<If \"%{REQUEST_URI} !~ m#^/__gate/# && %{REQUEST_URI} !~ m#^(?:/\\.well\\-known/.*)\$# && %{REQUEST_URI} =~ m#^(?:/.*)\$#"
+            . " && reqenv('REDIRECT_GATE_OK') != '1' && !(%{HTTP_COOKIE} =~ /(?:^|;\\s*)__Host\\-gate=([a-f0-9]{64})(?:;|\$)/"
+            . " && -f '/home/u/gate-data/sessions/' . sha1(\$1))\">\n    RewriteEngine On\n", $block);
+        self::assertStringContainsString("RewriteCond %{REQUEST_URI} [[:cntrl:]]\nRewriteRule ^ - [F]\n", $block);
+        self::assertStringContainsString('RewriteRule ^ /__gate/login.php?next=%{REQUEST_URI} [R=302,L,QSD]', $block);
         self::assertStringContainsString("RewriteCond %{ENV:GATE_OK} !=1\nRewriteCond %{ENV:GATE_PUBLIC} !=1\n", $block);
         self::assertStringContainsString("<IfModule !mod_rewrite.c>\n    Require all denied", $block);
         self::assertStringNotContainsString('[L]', str_replace('[R=302,L,QSD]', '', $block), 'a valid session must not stop the rules that follow');
@@ -56,6 +64,9 @@ final class InstallerTest extends TestCase
             "RewriteCond expr \"req('X-Gate-Token') =~ /^bgt_[A-Za-z0-9_-]{43}\$/ && sha1(req('X-Gate-Token')) == '$key' && -f '/home/u/gate-data/tokens/$key'\"\n"
             . "RewriteCond %{REQUEST_METHOD} ^(?:GET|HEAD)\$\n"
             . "RewriteCond %{REQUEST_URI} ^(?:/wp\\-json/.*)\$\n"
+            . "RewriteCond %{HTTP:X-HTTP-Method-Override} ^\$\n"
+            . "RewriteCond %{HTTP:X-HTTP-Method} ^\$\n"
+            . "RewriteCond %{HTTP:X-Method-Override} ^\$\n"
             . 'RewriteRule ^ - [E=GATE_OK:1]',
             $block);
         self::assertLessThan(strpos($block, 'R=302'), strpos($block, "Token \"agent\""), 'token rules come before the redirect');

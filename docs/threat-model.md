@@ -1,7 +1,8 @@
 # Threat model
 
 Work in progress: this describes the design as built and tested on the benches and on one host (o2switch). It has not
-been reviewed by anyone else yet.
+been reviewed by anyone but its author yet; an internal security pass (December 2026) found and fixed four ways around
+it, listed at the end.
 
 ## What the gate is for
 
@@ -27,21 +28,23 @@ and agents you enrolled.
 
 | Threat | Protection | What remains |
 |---|---|---|
-| A vulnerability in a plugin or in the application, exploited without an account | Lock 1 (Apache) refuses the request before PHP runs, for PHP files called directly as for static files. Locks 2 (prepend or `wp-config.php` line) and 3 (WordPress must-use plugin) refuse it again inside PHP | The gate's own pages under `/__gate/` and the public paths (`/.well-known/`) stay reachable: a small surface, with no application code |
+| A vulnerability in a plugin or in the application, exploited without an account | Lock 1 (Apache) refuses the request before PHP runs, for PHP files called directly as for static files. Locks 2 (prepend or `wp-config.php` line) and 3 (WordPress must-use plugin) refuse it again inside PHP | The gate's own pages under `/__gate/` and existing files under the public paths (`/.well-known/`) stay reachable: a small surface, with no application code. A missing file there goes to the sign-in page, not to the application's front controller |
 | Brute force, credential stuffing, account enumeration on the application's login page | The login page is behind the gate | — |
 | Files left in the web root (backups, logs, exports) | Lock 1 covers every file, not only PHP | A file under a public path (`/.well-known/`) is public |
 | Guessing a session or a token | 256-bit random values; Apache checks the format first, then that a file named after their SHA-1 exists | — |
 | A copy of the data directory (a backup, a leaked archive) | Session and token files are named after a SHA-1: a copy holds no usable cookie or token. Passkeys are stored as public keys | `users.json` holds TOTP secrets in clear and password hashes: with a copy, an attacker still has to crack the password (bcrypt) to use the fallback. Encrypting TOTP secrets is an open question (`architecture.md`) |
-| Phishing | Passkeys are bound to the site's domain: a look-alike site cannot use them | The fallback (password + TOTP) can be relayed in real time by a phishing proxy. It is optional; a site can keep passkeys only |
-| Brute force on the gate's fallback | 5 failures per person and 10 per address per 15 minutes (then every method is refused from that address), 100 in all per hour; a TOTP code can be used once; the same answer and the same time for a missing account | A slow, distributed attempt stays possible against a weak password: 12 characters at least are required |
+| Phishing | Passkeys are bound to the site's domain: a look-alike site cannot use them, and the gate accepts its exact origin only, not its subdomains | The fallback (password + TOTP) can be relayed in real time by a phishing proxy. It is optional; a site can keep passkeys only |
+| Brute force on the gate's fallback | 5 failures per name and 10 per address per 15 minutes (then every method is refused from that address), 100 in all per hour; a TOTP code can be used once; the same answers, counts and time for a name that does not exist | A slow, distributed attempt stays possible against a weak password: 12 characters at least are required. Someone who knows a name can keep its fallback blocked (5 failures per 15 minutes), and with a hundred failures an hour everyone's: passkeys keep working |
 | Interception of an enrollment link | Single use, valid 72 h, stored as a SHA-256 hash, carried in the URL fragment (never sent to the server, so never in access logs) | Whoever opens a leaked link first enrolls: send links through a private channel; `user:list` shows pending enrollments, `user:remove` ends one |
-| A stolen session cookie | `__Host-` prefix (no subdomain can set or overwrite it), `HttpOnly`, `Secure`, `SameSite=Lax`; sessions end after 12 h; `session:end` ends them at once | Malware on the person's device, or a cross-site scripting flaw in the application, can act with the session while it lasts |
+| A stolen session cookie | `__Host-` prefix (no subdomain can set or overwrite it), `HttpOnly`, `Secure`, `SameSite=Lax`; sessions end after 12 h; `session:end` ends them at once | Malware on the person's device, or a cross-site scripting flaw in the application, can act with the session while it lasts. It cannot add a backup method of its own unless the sign-in is less than 30 minutes old |
 | A leaked agent token | Limited to its paths and methods, revocable at once (`token:revoke`), optional expiry; it only opens the gate: the application still asks for its own credentials (WordPress application passwords) | Until revoked, it opens what its scope allows. The application may log the `X-Gate-Token` header (open question) |
+| A token used outside its scope through the application | A request that asks to be treated as another method is refused with a token (`X-HTTP-Method-Override` and its variants by Apache; the `_method` parameter by the locks in PHP). WordPress: the route named in `rest_route` must be in the token's paths (must-use plugin) | With lock 1 alone, Apache cannot see a `_method` parameter. Behind a front controller a path limits which address is asked, not what the application does with its other parameters: give tokens narrow paths and keep the application's own permissions tight |
 | Cross-site requests to the gate's API | POST and JSON only, `Origin` must be the site's origin | — |
 | Redirects to another site after sign-in (`next`) | Local paths only | — |
 | Clickjacking, script injection in the gate's pages | `X-Frame-Options: DENY`, strict Content-Security-Policy (scripts and styles from the gate only) | — |
 | Path tricks to reach a protected file through a public prefix (`/__gate/../`, encoded dots, `//host/`) | Paths are decoded and resolved before matching (a unit test found and fixed the `//host/` case) | — |
 | Protected pages reopened from the browser cache after signing out | Responses to a session carry `Cache-Control: private, no-cache` (found on o2switch, fixed) | Applications that set their own `Cache-Control` keep it |
+| A directory with an `.htaccess` of its own (rewrite rules, or `RewriteEngine Off`): Apache then drops the root's rewrite rules below it | The decision is also an `<If>` section in the block, which such a file does not drop; `bin/gate doctor` checks it on the host | A file that itself carries a section switching rewriting off; whoever can write it controls the account anyway |
 | A plugin or the application rewrites the `.htaccess` and drops lock 1 | Locks 2 and 3 keep refusing PHP; the WordPress must-use plugin puts the block back on its next load; `bin/gate cron` restores it within 5 minutes | Until then, static files are open (only lock 1 covers them) |
 | `mod_rewrite` missing or turned off | The block then refuses everything | — |
 | A page cache serving pages without going through lock 3 | WordPress profile: `WP_CACHE` off, `advanced-cache.php` set aside and reported | — |
@@ -65,5 +68,18 @@ and agents you enrolled.
   gate's pages only, never inside the protected application.
 - A parse error in the WordPress must-use plugin, or in the line it adds to `wp-config.php`, stops WordPress with an
   error: the site fails closed, not open.
+
+## Found by the internal security pass (December 2026), fixed
+
+- **A public path reached the application.** A missing file under `/.well-known/` was handed to the front controller as
+  public: `/.well-known/x?rest_route=/wp/v2/users` answered with WordPress's REST API, without a session. Public paths
+  are now files only, for Apache and for the locks in PHP.
+- **A directory's own `.htaccess` dropped lock 1 below it** (rewrite rules of its own, or `RewriteEngine Off`). The
+  decision is now also in an `<If>` section.
+- **A token reached routes outside its paths in WordPress** (`/wp-json/mcp/x?rest_route=/wp/v2/users`), and methods it
+  did not have (`_method=DELETE`, `X-HTTP-Method-Override`).
+- **Anyone could keep everybody out**: a hundred failed attempts an hour stopped passkey sign-in for all addresses.
+- Smaller: names of accounts could be told apart (per-person limit, cost of the password check); a session of any age
+  could set a new backup method; two requests at the same moment could both use an enrollment link.
 
 Reporting a vulnerability: [`SECURITY.md`](../SECURITY.md).

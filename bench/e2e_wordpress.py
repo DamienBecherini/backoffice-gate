@@ -146,8 +146,27 @@ def closed_without_session():
         check(f"GET {path} → sign-in page", 302, status("GET", path))
     check("POST /xmlrpc.php → sign-in page", 302, status("POST", "/xmlrpc.php"))
     check("/.well-known/ file open", 200, status("GET", "/.well-known/acme-challenge/test.txt"))
-    check("/.well-known/ missing file: WordPress's 404, not the gate (public after the front controller too)", 404,
+    check("/.well-known/ missing file → sign-in page (never WordPress without a session)", 302,
           status("GET", "/.well-known/acme-challenge/none"))
+    for path in ["/.well-known/x?rest_route=/wp/v2/users", "/.well-known/x?author=1", "/__gate/x?rest_route=/wp/v2/users",
+                 "/__gate/login.php/x?rest_route=/wp/v2/users"]:
+        s, _, body, _ = request("GET", path)
+        check(f"GET {path}: not WordPress", False, s == 200 and ('"slug"' in body or "wp-" in body))
+    check("POST /.well-known/x?rest_route= → sign-in page", 302, status("POST", "/.well-known/x?rest_route=/wp/v2/users"))
+    check("control character in the address: refused like the rest", 302, status("GET", "/wp-login.php/%0ax"))
+
+    print("=== directories with an .htaccess of their own")
+    sh(f"mkdir -p {ROOT}/wp-content/uploads/own {ROOT}/wp-content/uploads/off && "
+       f"echo secret > {ROOT}/wp-content/uploads/own/file.txt && echo '<?php echo 1;' > {ROOT}/wp-content/uploads/own/x.php && "
+       f"echo secret > {ROOT}/wp-content/uploads/off/file.txt && "
+       f"printf 'RewriteEngine On\\nRewriteRule ^nothing$ - [L]\\n' > {ROOT}/wp-content/uploads/own/.htaccess")
+    check("rewrite rules of its own: static file still behind the gate", 302, status("GET", "/wp-content/uploads/own/file.txt"))
+    check("rewrite rules of its own: PHP file still behind the gate", 302, status("GET", "/wp-content/uploads/own/x.php"))
+    sh(f"printf 'RewriteEngine Off\\n' > {ROOT}/wp-content/uploads/off/.htaccess")
+    check("rewriting switched off there: static file still behind the gate (<If> section)", 302, status("GET", "/wp-content/uploads/off/file.txt"))
+    cookie = {"Cookie": "gate=" + new_session()}
+    check("…and open with a session", (200, 200), (status("GET", "/wp-content/uploads/off/file.txt", cookie), status("GET", "/wp-content/uploads/own/file.txt", cookie)))
+    sh(f"rm -r {ROOT}/wp-content/uploads/off {ROOT}/wp-content/uploads/own")
     check("sign-in page open", 200, status("GET", "/__gate/login.php"))
 
 
@@ -259,8 +278,23 @@ def rest_token():
     check("POST to the REST API refused (not granted)", 302, status("POST", "/wp-json/wp/v2/posts", header))
     check("wp-admin refused", 302, status("GET", "/wp-admin/", header))
     check("?rest_route= form refused (path not granted)", 302, status("GET", "/?rest_route=/wp/v2/pages", header))
+    check("_method parameter refused with a token (GET only)", 302, status("GET", "/wp-json/wp/v2/posts/1?_method=DELETE", header))
+    check("method override header refused with a token", 302,
+          status("GET", "/wp-json/wp/v2/posts/1", {**header, "X-HTTP-Method-Override": "DELETE"}))
     php("php", GATE, "token:revoke", "agent", f"--data={DATA}")
     check("revoked", 302, status("GET", "/wp-json/wp/v2/pages", header))
+
+    print("=== token limited to part of the REST API")
+    out = php("php", GATE, "token:add", "narrow", "--paths=/wp-json/wp/v2/pages*", "--methods=GET", f"--data={DATA}")
+    header = {"X-Gate-Token": re.search(r"bgt_[A-Za-z0-9_-]{43}", out).group(0)}
+    check("in scope", 200, status("GET", "/wp-json/wp/v2/pages", header))
+    check("another route by its address refused", 302, status("GET", "/wp-json/wp/v2/users", header))
+    s, _, body, _ = request("GET", "/wp-json/wp/v2/pages?rest_route=/wp/v2/users", header)
+    check("another route named in rest_route refused", (403, False), (s, '"slug"' in body))
+    check("the same route named in rest_route accepted", 200, status("GET", "/wp-json/wp/v2/pages?rest_route=/wp/v2/pages", header))
+    check("rest_route with dot segments refused", 403, status("GET", "/wp-json/wp/v2/pages?rest_route=/wp/v2/pages/../users", header))
+    check("refusal logged", True, "token-out-of-scope user=narrow" in gate_log())
+    php("php", GATE, "token:revoke", "narrow", f"--data={DATA}")
 
 
 def main():

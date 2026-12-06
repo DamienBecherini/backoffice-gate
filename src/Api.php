@@ -16,6 +16,8 @@ namespace BackofficeGate;
 final class Api
 {
     private const MIN_PASSWORD = 12;
+    /** Setting up the backup method asks for a recent sign-in: a stolen session must not become a lasting access. */
+    private const FRESH_SESSION = 1800;
 
     private readonly Sessions $sessions;
     private readonly Users $users;
@@ -90,7 +92,10 @@ final class Api
             Http::json(['error' => $this->i18n->t('The passkey was not accepted.')], 400);
         }
         $label = is_string($body['label'] ?? null) ? trim($body['label']) : '';
-        $this->users->addPasskey($name, $passkey['id'], $passkey['public_key'], $passkey['counter'], $label);
+        if (!$this->users->addPasskey($name, $passkey['id'], $passkey['public_key'], $passkey['counter'], $label, (string) $body['token'])) {
+            $this->failure('enroll-bad-token');   // the link was used by another request meanwhile
+            Http::json(['error' => $this->i18n->t('This link has been used or has expired. Ask for a new one.')], 403);
+        }
         $this->signIn($name, 'enrolled');
         Http::json(['ok' => true]);
     }
@@ -145,19 +150,22 @@ final class Api
     /** @param array<string, mixed> $body */
     private function fallbackLogin(array $body): never
     {
-        $this->refuseIfBlocked();
+        $this->refuseIfBlocked(true);
         $name = $body['user'] ?? null;
-        $user = Users::isValidName($name) ? $this->users->find($name) : null;
-        if ($user !== null && $this->limiter->blocked("user:$name")) {
-            $this->log->write('fallback-blocked', $name, $this->ip);
+        // Counted per name whether the account exists or not, and the same answers either way: nothing here tells
+        // which names exist.
+        $userKey = Users::isValidName($name) ? "user:$name" : null;
+        $user = $userKey !== null ? $this->users->find($name) : null;
+        if ($userKey !== null && $this->limiter->blocked($userKey)) {
+            $this->log->write('fallback-blocked', $user !== null ? $name : '-', $this->ip);
             Http::json(['error' => $this->i18n->t('Too many attempts. Try again later.')], 429);
         }
         $hash = is_string($user['password_hash'] ?? null) ? $user['password_hash'] : null;
-        // Always run password_verify, so a missing account takes as long as a wrong password.
-        $passwordOk = password_verify((string) ($body['password'] ?? ''), $hash ?? '$2y$10$' . str_repeat('x', 53));
+        // Always run password_verify, at the same cost, so a missing account takes as long as a wrong password.
+        $passwordOk = password_verify((string) ($body['password'] ?? ''), $hash ?? $this->dummyHash());
         $slice = $hash !== null && $passwordOk ? (new Totp($this->config))->verify((string) $user['totp_secret'], $body['code'] ?? null) : null;
         if ($slice === null || !$this->users->useTotpSlice($name, $slice)) {
-            $this->failure('fallback-refused', is_string($name) && $user !== null ? $name : '-', $user !== null ? "user:$name" : null);
+            $this->failure('fallback-refused', $user !== null ? $name : '-', $userKey, true);
             Http::json(['error' => $this->i18n->t('Sign-in failed.')], 403);
         }
         $this->signIn($name, 'login-fallback');
@@ -167,6 +175,9 @@ final class Api
     private function fallbackOptions(): never
     {
         $session = $this->requireSession();
+        if (time() - $session['created'] > self::FRESH_SESSION) {
+            Http::json(['error' => $this->i18n->t('For this, sign out and sign in again first.')], 403);
+        }
         $totp = new Totp($this->config);
         $secret = $totp->newSecret();
         $ceremony = $this->ceremonies->start('fallback', ['user' => $session['user'], 'secret' => $secret]);
@@ -231,18 +242,35 @@ final class Api
         return $session;
     }
 
-    private function refuseIfBlocked(): void
+    /**
+     * The limit over all addresses only stops what can be guessed (password and code): passkeys cannot, and anyone
+     * could otherwise keep everybody out with a hundred failed attempts an hour.
+     */
+    private function refuseIfBlocked(bool $guessable = false): void
     {
-        if ($this->limiter->blocked(RateLimiter::ipKey($this->ip)) || $this->limiter->blocked('all')) {
+        if ($this->limiter->blocked(RateLimiter::ipKey($this->ip)) || ($guessable && $this->limiter->blocked('all'))) {
             $this->log->write('blocked', '-', $this->ip);
             Http::json(['error' => $this->i18n->t('Too many attempts. Try again later.')], 429);
         }
     }
 
-    private function failure(string $event, string $user = '-', ?string $userKey = null): void
+    private function failure(string $event, string $user = '-', ?string $userKey = null, bool $guessable = false): void
     {
-        $this->limiter->fail(...array_filter([RateLimiter::ipKey($this->ip), 'all', $userKey]));
+        $this->limiter->fail(...array_filter([RateLimiter::ipKey($this->ip), $guessable ? 'all' : null, $userKey]));
         $this->log->write($event, $user, $this->ip);
+    }
+
+    /** A password hash nobody knows the password of, at today's cost, kept in the data directory. */
+    private function dummyHash(): string
+    {
+        $file = $this->config->dataDir . '/dummy.hash';
+        $hash = @file_get_contents($file);
+        if (!is_string($hash) || $hash === '' || password_needs_rehash($hash, PASSWORD_DEFAULT)) {
+            $hash = password_hash(bin2hex(random_bytes(32)), PASSWORD_DEFAULT);
+            file_put_contents($file, $hash, LOCK_EX);
+            chmod($file, 0600);
+        }
+        return $hash;
     }
 
     /** @param array<string, mixed> $body */

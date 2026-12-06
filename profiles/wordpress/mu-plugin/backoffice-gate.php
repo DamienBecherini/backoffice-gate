@@ -24,6 +24,7 @@ use BackofficeGate\Http;
 use BackofficeGate\I18n;
 use BackofficeGate\Installer;
 use BackofficeGate\Log;
+use BackofficeGate\Paths;
 use BackofficeGate\Sessions;
 
 if (!defined('ABSPATH') || !defined('GATE_DATA')) {
@@ -35,6 +36,7 @@ final class Plugin
     public static function boot(): void
     {
         Gate::enforce(GATE_DATA);   // lock 3; returns at once when lock 2 already ran, and on the command line
+        self::keepTokenInScope();
 
         $config = Config::load(GATE_DATA);
         self::guardPageCache($config);
@@ -57,6 +59,27 @@ final class Plugin
                 }
                 $failed === 0 ? \WP_CLI::success('the gate is in place') : \WP_CLI::error("$failed check(s) failed");
             });
+        }
+    }
+
+    /**
+     * WordPress takes the REST route from the `rest_route` parameter before the address: with a token limited to
+     * `/wp-json/mcp/*`, `/wp-json/mcp/x?rest_route=/wp/v2/users` would be the users. The route named there must be in
+     * the token's paths too.
+     */
+    private static function keepTokenInScope(): void
+    {
+        $token = Gate::token();
+        $route = $_GET['rest_route'] ?? $_POST['rest_route'] ?? null;
+        if ($token === null || $route === null) {
+            return;
+        }
+        $prefix = function_exists('rest_get_url_prefix') ? trim((string) rest_get_url_prefix(), '/') : 'wp-json';
+        $path = is_string($route) ? "/$prefix/" . ltrim($route, '/') : null;
+        if ($path === null || preg_match('#[\x00-\x1f\x7f]|(?:^|/)\.\.?(?:/|$)#', $path) === 1
+            || !Paths::matchesAny((array) ($token['paths'] ?? []), $path)) {
+            (new Log(Config::load(GATE_DATA)))->write('token-out-of-scope', (string) ($token['name'] ?? '-'), Http::clientIp());
+            Gate::deny('/', 403);
         }
     }
 

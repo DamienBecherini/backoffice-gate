@@ -99,12 +99,23 @@ final class Users
         return null;
     }
 
-    /** Adds a passkey and uses up the enrollment token. */
-    public function addPasskey(string $name, string $credentialId, string $publicKeyPem, int $counter, string $label): void
+    /**
+     * Adds a passkey and uses up the enrollment link. With $enrollmentToken, only if that link is still the pending
+     * one (checked under the lock: two requests cannot both use it); false otherwise.
+     */
+    public function addPasskey(string $name, string $credentialId, string $publicKeyPem, int $counter, string $label,
+        ?string $enrollmentToken = null): bool
     {
-        $this->store->update(function (array &$data) use ($name, $credentialId, $publicKeyPem, $counter, $label): void {
+        return $this->store->update(function (array &$data) use ($name, $credentialId, $publicKeyPem, $counter, $label, $enrollmentToken): bool {
             if (!isset($data['users'][$name])) {
                 throw new \InvalidArgumentException("no such person: $name");
+            }
+            if ($enrollmentToken !== null) {
+                $enrollment = $data['users'][$name]['enrollment'] ?? null;
+                if (!is_array($enrollment) || !hash_equals((string) ($enrollment['hash'] ?? ''), hash('sha256', $enrollmentToken))
+                    || (int) ($enrollment['expires'] ?? 0) <= time()) {
+                    return false;
+                }
             }
             $data['users'][$name]['passkeys'][] = [
                 'id' => $credentialId,
@@ -115,6 +126,7 @@ final class Users
                 'last_used' => null,
             ];
             unset($data['users'][$name]['enrollment']);
+            return true;
         });
     }
 

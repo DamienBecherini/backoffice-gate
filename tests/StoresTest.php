@@ -164,6 +164,16 @@ final class StoresTest extends TestCase
         self::assertFalse($users->resetCredentials('bob'));
     }
 
+    public function testEnrollmentLinkCannotBeUsedTwiceEvenAtOnce(): void
+    {
+        $users = new Users($this->config);
+        $token = $users->add('alice', 'Alice');
+        self::assertFalse($users->addPasskey('alice', Encoding::base64UrlEncode('x'), 'PEM', 0, '', 'not-the-token'));
+        self::assertTrue($users->addPasskey('alice', Encoding::base64UrlEncode('a'), 'PEM', 0, '', $token));
+        self::assertFalse($users->addPasskey('alice', Encoding::base64UrlEncode('b'), 'PEM', 0, '', $token));
+        self::assertCount(1, $users->find('alice')['passkeys']);
+    }
+
     public function testInvalidNamesRefused(): void
     {
         $this->expectException(\InvalidArgumentException::class);

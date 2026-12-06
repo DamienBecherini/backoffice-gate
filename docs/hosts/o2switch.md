@@ -99,7 +99,8 @@ A test WordPress (WP-CLI 2.12 is installed on the host: `wp core download --loca
   PHP files, the `wp-config.php` line covers WordPress);
 - from outside without a session: `/`, `wp-admin`, `wp-login.php`, the REST API in both forms, `xmlrpc.php` (GET and POST),
   `wp-cron.php`, plugin files, `wp-includes` files, `readme.html`, `license.txt`, pages → sign-in page; `wp-config.php`
-  → 403 (the host's own rule); `/.well-known/` open, a missing file there gets WordPress's 404;
+  → 403 (the host's own rule); files under `/.well-known/` open, a missing file there → sign-in page (it must not reach WordPress: with
+  `?rest_route=…` it would be the REST API);
 - with a session: `wp-login.php`, the REST API through the front controller; `wp-admin` goes on to WordPress's own
   sign-in;
 - a token limited to `GET /wp-json/*`: pages listed; POST and `wp-admin` refused; refused once revoked;
@@ -119,9 +120,15 @@ A test WordPress (WP-CLI 2.12 is installed on the host: `wp core download --loca
 */5 * * * * /usr/local/bin/php <home>/<docroot>/wp-cron.php >/dev/null 2>&1
 ```
 
+## Security pass of 06/12/2026
+
+Checked from outside after the fixes: `/.well-known/x?rest_route=/wp/v2/users` → sign-in page (it answered 200 with
+the users before); a directory with rewrite rules of its own, and one with `RewriteEngine Off` → sign-in page without
+a session (the `<If>` section works in `.htaccess` here), open with one; a token limited to `/wp-json/wp/v2/pages*`:
+its route 200, another route 302, another route named in `rest_route` 403, `_method=DELETE` and
+`X-HTTP-Method-Override` 302. `bin/gate doctor` passes.
+
 ## To test
 
-- An authorization rule in Apache expressions (`Require expr`) instead of `mod_rewrite`: rewrite rules of a child
-  `.htaccess` replace those of its parent, authorization rules can be merged.
 - Tiger Protect (o2switch's firewall) against an AI agent's calls in volume: one MCP session went through; it answered
   429 to automated browsers on another site.

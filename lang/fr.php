@@ -59,6 +59,7 @@ return [
         => 'Cette étape a expiré. Supprimez l’entrée ajoutée dans votre application d’authentification, puis recommencez depuis la page de connexion.',
     'Wrong code. Check the time of your phone.' => 'Code incorrect. Vérifiez l’heure de votre téléphone.',
     'Sign in first.' => 'Connectez-vous d’abord.',
+    'For this, sign out and sign in again first.' => 'Pour cela, déconnectez-vous puis reconnectez-vous d’abord.',
 
     // WordPress must-use plugin
     '.htaccess block first (lock 1)' => 'Bloc .htaccess en tête (verrou 1)',

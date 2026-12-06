@@ -42,13 +42,14 @@ final class Paths
         return false;
     }
 
+    /**
+     * For the locks in PHP. Public paths are not looked at here: they are for files Apache serves as they are (lock 1).
+     * With a front controller, the address says nothing about the script that runs: `/.well-known/x?rest_route=/…` is
+     * WordPress's REST API. No PHP runs without a session, the gate's own pages aside (Gate::isGatePage).
+     */
     public static function isProtected(Config $config, string $path): bool
     {
-        if (str_starts_with($path, self::GATE_PREFIX)) {
-            return false;
-        }
-        return self::matchesAny((array) $config->get('protect'), $path)
-            && !self::matchesAny((array) $config->get('public'), $path);
+        return self::matchesAny((array) $config->get('protect'), $path);
     }
 
     /**

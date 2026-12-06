@@ -15,9 +15,11 @@ final class Passkeys
     private const TIMEOUT = 120;
 
     private readonly WebAuthn $webAuthn;
+    private readonly string $origin;
 
     public function __construct(Config $config)
     {
+        $this->origin = $config->origin();
         $this->webAuthn = new WebAuthn((string) $config->get('site_name'), $config->rpId(), true);
     }
 
@@ -44,12 +46,25 @@ final class Passkeys
     /** @return array{id: string, public_key: string, counter: int} */
     public function verifyCreation(string $clientDataJson, string $attestationObject, string $challenge): array
     {
+        $this->assertOrigin($clientDataJson);
         $data = $this->webAuthn->processCreate($clientDataJson, $attestationObject, $challenge, true, true);
         return [
             'id' => Encoding::base64UrlEncode($data->credentialId),
             'public_key' => $data->credentialPublicKey,
             'counter' => (int) ($data->signatureCounter ?? 0),
         ];
+    }
+
+    /**
+     * The library accepts the relying party's host and its subdomains, as WebAuthn allows. The gate is one site: only
+     * its own origin, so a page on a subdomain cannot stand in for it.
+     */
+    private function assertOrigin(string $clientDataJson): void
+    {
+        $data = json_decode($clientDataJson, true);
+        if (!is_array($data) || !is_string($data['origin'] ?? null) || !hash_equals($this->origin, $data['origin'])) {
+            throw new \RuntimeException('not the gate\'s origin');
+        }
     }
 
     /** @return array{0: mixed, 1: string} [options for navigator.credentials.get, challenge (binary)] */
@@ -68,6 +83,7 @@ final class Passkeys
         string $challenge,
         int $previousCounter,
     ): int {
+        $this->assertOrigin($clientDataJson);
         $this->webAuthn->processGet(
             $clientDataJson, $authenticatorData, $signature, $publicKeyPem, $challenge,
             $previousCounter > 0 ? $previousCounter : null, true, true,

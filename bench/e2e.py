@@ -111,6 +111,14 @@ def check_locks_from_outside():
     check("bootstrap.php refused", 403, request("GET", "/__gate/bootstrap.php")[0])
     check(".user.ini refused", 403, request("GET", "/.user.ini")[0])
     check("../ out of /__gate/ → sign-in page", 302, request("GET", "/__gate/../index.php")[0])
+    check("control character in the address: refused like the rest", 302, request("GET", "/plugin/direct.php/%0ax")[0])
+    check("missing file under a public path: not the application", 404, request("GET", "/.well-known/none")[0])
+    php("sh", "-c", "mkdir -p /var/www/site/assets/own && echo x > /var/www/site/assets/own/file.txt && "
+        "printf 'RewriteEngine On\\nRewriteRule ^nothing$ - [L]\\n' > /var/www/site/assets/own/.htaccess")
+    check("directory with rewrite rules of its own: still behind the gate", 302, request("GET", "/assets/own/file.txt")[0])
+    php("sh", "-c", "printf 'RewriteEngine Off\\n' > /var/www/site/assets/own/.htaccess")
+    check("directory that switches rewriting off: still behind the gate", 302, request("GET", "/assets/own/file.txt")[0])
+    php("sh", "-c", "rm -r /var/www/site/assets/own")
     fake = "gate=" + "a" * 64
     check("unknown session id → sign-in page", 302, request("GET", "/", {"Cookie": fake})[0])
     check("path in the cookie → sign-in page", 302, request("GET", "/", {"Cookie": "gate=../../config.php"})[0])
@@ -236,6 +244,8 @@ def lock2_alone(cookie):
     status, location, _ = request("GET", "/plugin/direct.php")
     check("PHP refused by the prepend", (302, "/__gate/login.php?next=/plugin/direct.php"), (status, location))
     check("POST refused by the prepend", 401, request("POST", "/plugin/direct.php")[0])
+    check("front controller behind a gate-looking address refused by the prepend", 302, request("GET", "/api/../__gate/../api/x")[0])
+    check("sign-in page still open (judged on the script, not on the address)", 200, request("GET", "/__gate/login.php")[0])
     check("static file open without lock 1 (expected)", 200, request("GET", "/assets/style.css")[0])
     check("signed in: PHP allowed", 200, request("GET", "/plugin/direct.php", cookie)[0])
     php("sh", "-c", "cp /tmp/htaccess /var/www/site/.htaccess")
@@ -296,7 +306,7 @@ def cron_and_doctor():
     out = compose("php", "php", GATE, "doctor", "--via=http://web", f"--data={DATA}", user="www-data", check_rc=False)
     check("doctor: all checks passed", True, "All checks passed." in out)
     check("doctor: prepend seen on PHP files", True, "lock 2 by prepend on every PHP file (optional)  (active)" in out)
-    check("doctor: probes removed", "", php("sh", "-c", "ls /var/www/site /var/www/site/.well-known | grep gate-doctor || true").strip())
+    check("doctor: probes removed", "", php("sh", "-c", "ls -a /var/www/site /var/www/site/.well-known | grep gate-doctor || true").strip())
     check("doctor: temporary token removed", (False, ""),
           ("gate-doctor" in php("cat", "/var/www/site/.htaccess"), php("ls", "-A", f"{DATA}/tokens").strip()))
     check("cron: nothing to say when all is well", "", php("php", GATE, "cron", f"--data={DATA}").strip())
@@ -321,11 +331,26 @@ def rate_limits():
     wrong = json.dumps({"user": "alice", "password": "wrong", "code": "000000"})
     statuses = [request("POST", "/__gate/api.php?action=fallback-login", headers, wrong)[0] for _ in range(6)]
     check("5 failures for a person, then 429", [403, 403, 403, 403, 429, 429][:len(statuses)], statuses)
+    reset = lambda: php("sh", "-c", f"rm -f {DATA}/ratelimit.json")
+    patterns = {}
+    for name in ["alice", "nobody"]:
+        reset()
+        patterns[name] = [request("POST", "/__gate/api.php?action=fallback-login", headers,
+                                  json.dumps({"user": name, "password": "wrong", "code": "000000"}))[0] for _ in range(7)]
+    check("a name that does not exist gets the same answers as one that does", patterns["alice"], patterns["nobody"])
+    check("…five refusals, then 429", [403] * 5 + [429] * 2, patterns["nobody"])
+    reset()
     statuses = [request("POST", "/__gate/api.php?action=fallback-login", headers,
-                        json.dumps({"user": "nobody", "password": "x", "code": "000000"}))[0] for _ in range(6)]
+                        json.dumps({"user": f"nobody{i}", "password": "x", "code": "000000"}))[0] for i in range(11)]
     check("IP blocked after 10 failures", 429, statuses[-1])
     check("blocked IP: passkey sign-in refused too", 429,
           request("POST", "/__gate/api.php?action=login-options", headers, "{}")[0])
+    php("php", "-r", f'file_put_contents("{DATA}/ratelimit.json", json_encode(["all" => array_fill(0, 100, time())]));')
+    check("limit over all addresses reached: password and code refused", 429,
+          request("POST", "/__gate/api.php?action=fallback-login", headers, wrong)[0])
+    check("…passkeys still open (they cannot be guessed; nobody can lock everyone out)", 200,
+          request("POST", "/__gate/api.php?action=login-options", headers, "{}")[0])
+    reset()
 
 
 def french():

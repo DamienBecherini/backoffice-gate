@@ -88,6 +88,7 @@ final class Installer
         $protect = self::regex((array) $config->get('protect'));
         $public = self::regex((array) $config->get('public'));
         $tokenRules = [];
+        $tokenExpressions = [];
         foreach ($tokens as $token) {
             $key = (string) $token['key'];
             if (preg_match('/\A[a-f0-9]{40}\z/', $key) !== 1 || !Users::isValidName($token['name'])
@@ -99,9 +100,25 @@ final class Installer
                 "RewriteCond expr \"req('" . Tokens::HEADER . "') =~ /^bgt_[A-Za-z0-9_-]{43}\$/ && sha1(req('" . Tokens::HEADER . "')) == '$key' && -f '{$config->tokensDir()}/$key'\"",
                 'RewriteCond %{REQUEST_METHOD} ^(?:' . implode('|', $token['methods']) . ')$',
                 'RewriteCond %{REQUEST_URI} ^' . self::regex($token['paths']) . '$',
-                'RewriteRule ^ - [E=GATE_OK:1]',
+                // Not when the request asks to be treated as another method (the token's methods are limited).
+                ...array_map(fn (string $header): string => "RewriteCond %{HTTP:$header} ^$", Gate::METHOD_OVERRIDE_HEADERS),
             );
+            $tokenRules[] = 'RewriteRule ^ - [E=GATE_OK:1]';
+            $tokenExpressions[] = "!(req('" . Tokens::HEADER . "') =~ /^bgt_[A-Za-z0-9_-]{43}\$/ && sha1(req('" . Tokens::HEADER . "')) == '$key'"
+                . " && -f '{$config->tokensDir()}/$key' && %{REQUEST_METHOD} =~ /^(?:" . implode('|', $token['methods']) . ')$/'
+                . ' && %{REQUEST_URI} =~ m#^' . self::regex($token['paths']) . '$#'
+                . implode('', array_map(fn (string $header): string => " && -z req('$header')", Gate::METHOD_OVERRIDE_HEADERS)) . ')';
         }
+        // The same decision as the rules below, as one expression: no session, no token in its scope, not public, not
+        // the gate's own pages, not a request already let through and sent on internally.
+        $refused = implode(' && ', [
+            '%{REQUEST_URI} !~ m#^/__gate/#',
+            "%{REQUEST_URI} !~ m#^$public$#",
+            "%{REQUEST_URI} =~ m#^$protect$#",
+            "reqenv('REDIRECT_GATE_OK') != '1'",
+            "!(%{HTTP_COOKIE} =~ /(?:^|;\\s*)$cookie=([a-f0-9]{64})(?:;|\$)/ && -f '$sessions/' . sha1(\$1))",
+            ...$tokenExpressions,
+        ]);
         return implode("\n", [
             self::BEGIN,
             '# Written by bin/gate install and by the token:* commands: do not edit. Must stay first in this file.',
@@ -110,6 +127,9 @@ final class Installer
             '</Files>',
             '<IfModule mod_rewrite.c>',
             'RewriteEngine On',
+            '# No address needs control characters; refused before any pattern below has to deal with them.',
+            'RewriteCond %{REQUEST_URI} [[:cntrl:]]',
+            'RewriteRule ^ - [F]',
             '# Valid session: a file named after the SHA-1 of the cookie exists. Sets GATE_OK and lets the rules below run.',
             "RewriteCond expr \"%{HTTP_COOKIE} =~ /(?:^|;\\s*)$cookie=([a-f0-9]{64})(?:;|\$)/ && -f '$sessions/' . sha1(\$1)\"",
             'RewriteRule ^ - [E=GATE_OK:1]',
@@ -117,17 +137,22 @@ final class Installer
             'RewriteCond %{ENV:REDIRECT_GATE_OK} =1',
             'RewriteRule ^ - [E=GATE_OK:1]',
             ...$tokenRules,
-            '# Public paths (certificate renewal, the profile\'s public paths), also once the application sent them on to',
-            '# index.php: let through without a session.',
-            "RewriteCond %{REQUEST_URI} ^$public$ [OR]",
-            'RewriteCond %{ENV:REDIRECT_GATE_PUBLIC} =1',
+            '# Public paths (certificate renewal): files served as they are. Not handed on to the application: a missing',
+            '# file there must not reach its front controller (index.php) without a session.',
+            "RewriteCond %{REQUEST_URI} ^$public$",
             'RewriteRule ^ - [E=GATE_PUBLIC:1]',
             '# No session: protected paths go to the sign-in page.',
             'RewriteCond %{ENV:GATE_OK} !=1',
             'RewriteCond %{ENV:GATE_PUBLIC} !=1',
             'RewriteCond %{REQUEST_URI} !^/__gate/',
             "RewriteCond %{REQUEST_URI} ^$protect$",
-            'RewriteRule ^(.*)$ /__gate/login.php?next=/$1 [R=302,L,QSD]',
+            'RewriteRule ^ /__gate/login.php?next=%{REQUEST_URI} [R=302,L,QSD]',
+            '# The same decision again, in a section: a directory whose own .htaccess has rewrite rules, or switches them',
+            '# off, drops the rules above (Apache replaces them, it does not merge), not this section.',
+            "<If \"$refused\">",
+            '    RewriteEngine On',
+            '    RewriteRule ^ /__gate/login.php?next=%{REQUEST_URI} [R=302,L,QSD]',
+            '</If>',
             '</IfModule>',
             '# Responses to a session: the browser must ask again every time (304 when unchanged), so nothing seen during',
             '# a session can be reopened from its cache after signing out. Applications that set their own header keep it.',

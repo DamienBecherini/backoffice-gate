@@ -57,14 +57,17 @@ final class PathsTest extends TestCase
 
     public function testProtection(): void
     {
+        // Public paths are for files Apache serves (lock 1); in PHP nothing is public, not even the gate's prefix:
+        // behind a front controller the address does not say which script runs.
         $config = Config::fromArray('/tmp', ['protect' => ['/admin*', '/panel/*'], 'public' => ['/admin/hook.php']]);
         self::assertTrue(Paths::isProtected($config, '/admin/'));
         self::assertTrue(Paths::isProtected($config, '/administrator'));
         self::assertTrue(Paths::isProtected($config, '/panel/x'));
         self::assertFalse(Paths::isProtected($config, '/panel'));
         self::assertFalse(Paths::isProtected($config, '/blog/'));
-        self::assertFalse(Paths::isProtected($config, '/admin/hook.php'));
-        self::assertFalse(Paths::isProtected($config, '/__gate/login.php'));
+        self::assertTrue(Paths::isProtected($config, '/admin/hook.php'));
+        self::assertTrue(Paths::isProtected(Config::fromArray('/tmp', []), '/__gate/login.php'));
+        self::assertTrue(Paths::isProtected(Config::fromArray('/tmp', []), '/.well-known/x'));
     }
 
     public function testPatternIsNotARegex(): void
