@@ -102,7 +102,12 @@ A test WordPress (WP-CLI 2.12 is installed on the host: `wp core download --loca
   → 403 (the host's own rule); `/.well-known/` open, a missing file there gets WordPress's 404;
 - with a session: `wp-login.php`, the REST API through the front controller; `wp-admin` goes on to WordPress's own
   sign-in;
-- a token limited to `GET /wp-json/*`: pages listed; POST and `wp-admin` refused; refused once revoked.
+- a token limited to `GET /wp-json/*`: pages listed; POST and `wp-admin` refused; refused once revoked;
+- an AI agent through the gate to the MCP Adapter plugin (0.7.2), from outside, with a token limited to
+  `/wp-json/mcp/*` and a WordPress application password: MCP session opened, abilities listed and run
+  (`core/get-site-info`), session closed; no token, a token outside its paths or methods, or an altered one → sign-in
+  page; token without application password → WordPress's 401. Tiger Protect let these calls through
+  ([`docs/agents.md`](../agents.md)).
 
 **Cron jobs**: `cpapi2` is not available in the SSH shell, and `uapi` has no cron module there. The account's crontab
 (`crontab -l` / `crontab -`) is the one cPanel « Tâches cron » shows; it starts with the account's `MAILTO`, so
@@ -118,5 +123,5 @@ A test WordPress (WP-CLI 2.12 is installed on the host: `wp core download --loca
 
 - An authorization rule in Apache expressions (`Require expr`) instead of `mod_rewrite`: rewrite rules of a child
   `.htaccess` replace those of its parent, authorization rules can be merged.
-- Tiger Protect (o2switch's firewall) against an AI agent's repeated API calls: it answered 429 to automated browsers
-  on another site.
+- Tiger Protect (o2switch's firewall) against an AI agent's calls in volume: one MCP session went through; it answered
+  429 to automated browsers on another site.

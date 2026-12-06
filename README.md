@@ -22,8 +22,10 @@ paths, public paths, machine access).
 composer install --no-dev
 bin/gate install --docroot=<web root> --data=<directory outside the web root> --origin=https://<host> [--profile=wordpress] [--prepend]
 bin/gate user:add alice --display="Alice Martin" --data=<data directory>   # prints a one-time enrollment link
-bin/gate token:add claude --paths=/wp-json/* --methods=GET,POST --days=90 --data=<data directory>   # prints the token once
+bin/gate token:add claude --paths="/wp-json/mcp/*" --methods=GET,POST,DELETE --days=90 --data=<data directory>   # prints the token once
 ```
+
+Connecting an AI agent (WordPress MCP Adapter, Claude Code): [`docs/agents.md`](docs/agents.md).
 
 Then a cron job every 5 minutes: `bin/gate cron --data=<data directory>` (expired sessions and tokens, `.htaccess`
 block restored if needed); WordPress also needs `php <web root>/wp-cron.php`. Check a host: `bin/gate doctor`.
@@ -34,7 +36,7 @@ All commands: `bin/gate help`.
 | Part | State |
 |---|---|
 | Lock 1 (Apache), lock 2 (prepend), sessions, passkeys, TOTP fallback, rate limits, tokens, installer, command line | written; unit tests and an end-to-end test (`bench/`) pass |
-| Tested on o2switch | lock 1, enrollment and passkey sign-in in Chrome with a real passkey, tokens (`docs/hosts/o2switch.md`) |
+| Tested on o2switch | lock 1; enrollment and passkey sign-in with real passkeys (Chrome, Firefox, an Android phone); password + code fallback; tokens; an MCP session through the gate to WordPress's MCP Adapter (`docs/hosts/o2switch.md`) |
 | WordPress profile and must-use plugin | written; end-to-end test on a real WordPress (`bench/e2e_wordpress.py`) passes; tested on o2switch |
 | Integrity cron (`bin/gate cron`), host check (`bin/gate doctor`) | written; tested on both benches and on o2switch |
 
