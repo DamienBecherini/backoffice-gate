@@ -35,7 +35,7 @@ All commands: `bin/gate help`.
 |---|---|
 | Lock 1 (Apache), lock 2 (prepend), sessions, passkeys, TOTP fallback, rate limits, tokens, installer, command line | written; unit tests and an end-to-end test (`bench/`) pass |
 | Tested on o2switch | lock 1, enrollment and passkey sign-in in Chrome with a real passkey, tokens (`docs/hosts/o2switch.md`) |
-| WordPress profile and must-use plugin | written; end-to-end test on a real WordPress (`bench/e2e_wordpress.py`) passes; not yet on a host |
-| Integrity cron (`bin/gate cron`), host check (`bin/gate doctor`) | written; tested on both benches |
+| WordPress profile and must-use plugin | written; end-to-end test on a real WordPress (`bench/e2e_wordpress.py`) passes; tested on o2switch |
+| Integrity cron (`bin/gate cron`), host check (`bin/gate doctor`) | written; tested on both benches and on o2switch |
 
 Design: [`docs/architecture.md`](docs/architecture.md). Hosts: [`docs/hosts/`](docs/hosts/).

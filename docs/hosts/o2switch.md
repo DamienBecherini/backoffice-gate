@@ -89,6 +89,31 @@ Also on 06/12/2026: Apache expressions work in `.htaccess` (`RewriteCond expr`, 
 controller (`/api/` → `index.php`) open to a session and to a token in scope; token refused on other paths, other
 methods, when wrong, revoked; the token is stored nowhere on the account.
 
+## WordPress profile tested on 06/12/2026
+
+A test WordPress (WP-CLI 2.12 is installed on the host: `wp core download --locale=fr_FR`, database through
+`uapi Mysql create_database`, `create_user`, `set_privileges_on_database`), pretty permalinks, then
+`bin/gate install --profile=wordpress`:
+
+- `wp gate status` and `bin/gate doctor`: every check passes (prepend not active, as expected on this host: lock 1 covers
+  PHP files, the `wp-config.php` line covers WordPress);
+- from outside without a session: `/`, `wp-admin`, `wp-login.php`, the REST API in both forms, `xmlrpc.php` (GET and POST),
+  `wp-cron.php`, plugin files, `wp-includes` files, `readme.html`, `license.txt`, pages → sign-in page; `wp-config.php`
+  → 403 (the host's own rule); `/.well-known/` open, a missing file there gets WordPress's 404;
+- with a session: `wp-login.php`, the REST API through the front controller; `wp-admin` goes on to WordPress's own
+  sign-in;
+- a token limited to `GET /wp-json/*`: pages listed; POST and `wp-admin` refused; refused once revoked.
+
+**Cron jobs**: `cpapi2` is not available in the SSH shell, and `uapi` has no cron module there. The account's crontab
+(`crontab -l` / `crontab -`) is the one cPanel « Tâches cron » shows; it starts with the account's `MAILTO`, so
+`bin/gate cron`, which prints only problems, mails only then. Two lines, every 5 minutes, with the PHP of the SSH shell
+(`/usr/local/bin/php`):
+
+```
+*/5 * * * * /usr/local/bin/php <home>/backoffice-gate/bin/gate cron --data=<home>/backoffice-gate-data
+*/5 * * * * /usr/local/bin/php <home>/<docroot>/wp-cron.php >/dev/null 2>&1
+```
+
 ## To test
 
 - An authorization rule in Apache expressions (`Require expr`) instead of `mod_rewrite`: rewrite rules of a child
