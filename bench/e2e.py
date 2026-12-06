@@ -199,6 +199,20 @@ def browser_flows(enroll_path):
         check("signed in with the fallback", "app-index", page.text_content("body").strip())
         cookie = {"Cookie": "gate=" + session_cookie(context)}
 
+        print("=== new link opened on a device that already has a passkey for this person")
+        link = re.search(r"(http://\S+#token=\S+)", php("php", GATE, "user:link", "alice", f"--data={DATA}")).group(1)
+        context.clear_cookies()
+        page.goto(link)
+        page.click("#passkey-create")
+        page.wait_for_selector("#step-fallback", state="visible", timeout=15000)
+        check("signed in with the existing passkey, on to the backup method", True,
+              page.is_visible("#step-fallback") and len(session_cookie(context) or "") == 64)
+        check("that link is used up", 403, request("POST", "/__gate/api.php?action=enroll-options",
+              {"Content-Type": "application/json", "Origin": ORIGIN}, json.dumps({"token": link.split("token=")[1]}))[0])
+        check("no second passkey stored", "passkeys: 1", re.search(r"passkeys: \d+",
+              php("php", GATE, "user:list", f"--data={DATA}")).group(0))
+        cookie = {"Cookie": "gate=" + session_cookie(context)}
+
         browser.close()
     return cookie
 
@@ -309,7 +323,7 @@ def french():
     check("gate.js texts handed over in French", True, "En attente de votre clé d’accès" in body.replace("&quot;", '"'))
     status, _, data = request("POST", "/__gate/api.php?action=enroll-options", {"Content-Type": "application/json", "Origin": ORIGIN},
                               json.dumps({"token": "nope"}))
-    check("API message in French", (403, "Ce lien n’est plus valable. Demandez-en un nouveau."), (status, json.loads(data)["error"]))
+    check("API message in French", (403, "Ce lien a déjà servi ou a expiré. Demandez-en un nouveau."), (status, json.loads(data)["error"]))
 
 
 def main():

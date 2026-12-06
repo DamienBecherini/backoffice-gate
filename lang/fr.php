@@ -40,11 +40,13 @@ return [
     'Waiting for your passkey…' => 'En attente de votre clé d’accès…',
     'This link is incomplete. Open the full link you received.' => 'Ce lien est incomplet. Ouvrez le lien complet que vous avez reçu.',
     'Follow the instructions of your device…' => 'Suivez les instructions de votre appareil…',
+    'This device already has a passkey for this account: confirm with it to continue.'
+        => 'Cet appareil a déjà une clé d’accès pour ce compte : confirmez avec elle pour continuer.',
 
     // API
     'Bad request.' => 'Requête incorrecte.',
     'Unknown action.' => 'Action inconnue.',
-    'This link is not valid any more. Ask for a new one.' => 'Ce lien n’est plus valable. Demandez-en un nouveau.',
+    'This link has been used or has expired. Ask for a new one.' => 'Ce lien a déjà servi ou a expiré. Demandez-en un nouveau.',
     'This step has expired. Reload the page.' => 'Cette étape a expiré. Rechargez la page.',
     'The passkey was not accepted.' => 'La clé d’accès n’a pas été acceptée.',
     'This passkey is not registered here.' => 'Cette clé d’accès n’est pas enregistrée ici.',

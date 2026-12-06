@@ -8,7 +8,7 @@ namespace BackofficeGate;
  * JSON endpoints behind /__gate/api.php?action=…, called by gate.js. Binary WebAuthn fields travel as base64url.
  *
  * enroll-options, enroll-finish       first passkey, from a one-time enrollment link
- * login-options, login-finish         sign in with a passkey
+ * login-options, login-finish         sign in with a passkey (with the enrollment token: also uses up that link)
  * fallback-login                      sign in with password + TOTP code
  * fallback-options, fallback-finish   set up password + TOTP (signed in)
  * logout
@@ -62,7 +62,7 @@ final class Api
         $name = $this->users->findByEnrollmentToken($body['token'] ?? null);
         if ($name === null) {
             $this->failure('enroll-bad-token');
-            Http::json(['error' => $this->i18n->t('This link is not valid any more. Ask for a new one.')], 403);
+            Http::json(['error' => $this->i18n->t('This link has been used or has expired. Ask for a new one.')], 403);
         }
         [$args, $challenge] = (new Passkeys($this->config))->creationOptions($name, $this->users->find($name));
         $ceremony = $this->ceremonies->start('enroll', ['user' => $name, 'challenge' => Encoding::base64UrlEncode($challenge)]);
@@ -133,6 +133,11 @@ final class Api
             Http::json(['error' => $this->i18n->t('The passkey was not accepted.')], 403);
         }
         $this->users->passkeyUsed($name, (string) $passkey['id'], $counter);
+        // From the enrollment page, when the device already had a passkey for this person: the link is used up.
+        if (isset($body['token']) && $this->users->findByEnrollmentToken($body['token']) === $name) {
+            $this->users->endEnrollment($name);
+            $this->log->write('enrollment-existing-passkey', $name);
+        }
         $this->signIn($name, 'login-passkey');
         Http::json(['ok' => true, 'next' => Paths::safeNext($body['next'] ?? '/')]);
     }

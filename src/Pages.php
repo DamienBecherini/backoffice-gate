@@ -15,6 +15,7 @@ final class Pages
         'Waiting for your passkey…',
         'This link is incomplete. Open the full link you received.',
         'Follow the instructions of your device…',
+        'This device already has a passkey for this account: confirm with it to continue.',
     ];
 
     private readonly I18n $i18n;

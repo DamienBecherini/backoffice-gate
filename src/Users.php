@@ -118,6 +118,14 @@ final class Users
         });
     }
 
+    /** Uses up a pending enrollment link (the device already had a passkey for this person). */
+    public function endEnrollment(string $name): void
+    {
+        $this->store->update(function (array &$data) use ($name): void {
+            unset($data['users'][$name]['enrollment']);
+        });
+    }
+
     /** @return array{0: string, 1: array<string, mixed>}|null [person name, passkey] */
     public function findPasskey(string $credentialId): ?array
     {

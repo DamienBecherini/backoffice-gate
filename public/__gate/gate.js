@@ -34,7 +34,7 @@ const webAuthnError = (error) => error.name === 'NotAllowedError'
   ? t('Cancelled, or no passkey for this site on this device.')
   : error.message;
 
-async function passkeyLogin(next) {
+async function passkeyLogin(next, token = '') {
   const { ceremony, options } = await api('login-options');
   const publicKey = options.publicKey;
   publicKey.challenge = toBuffer(publicKey.challenge);
@@ -42,7 +42,7 @@ async function passkeyLogin(next) {
   const credential = await navigator.credentials.get({ publicKey });
   const r = credential.response;
   return api('login-finish', {
-    ceremony, next,
+    ceremony, next, token,
     id: toText(credential.rawId),
     clientDataJSON: toText(r.clientDataJSON),
     authenticatorData: toText(r.authenticatorData),
@@ -97,7 +97,14 @@ function onEnrollPage() {
     if (!token) { message(t('This link is incomplete. Open the full link you received.')); return; }
     message(t('Follow the instructions of your device…'), false);
     try {
-      await passkeyCreate(token, document.getElementById('label').value);
+      try {
+        await passkeyCreate(token, document.getElementById('label').value);
+      } catch (e) {
+        // InvalidStateError: this device already holds a passkey for this person (excludeCredentials). Sign in with it.
+        if (e.name !== 'InvalidStateError') throw e;
+        message(t('This device already has a passkey for this account: confirm with it to continue.'), false);
+        await passkeyLogin('/', token);
+      }
       const setup = await api('fallback-options');
       ceremony = setup.ceremony;
       document.getElementById('qr').src = setup.qr;
