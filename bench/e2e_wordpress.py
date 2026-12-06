@@ -232,6 +232,24 @@ def page_cache_and_htaccess_guards():
     check("anonymous refused again by Apache", 302, status("GET", "/wp-includes/js/jquery/jquery.min.js"))
 
 
+def cron_and_doctor():
+    print("=== bin/gate doctor and bin/gate cron on WordPress")
+    out = php("php", GATE, "doctor", "--via=http://web", f"--data={DATA}", check_rc=False)
+    check("doctor: all checks passed", True, "All checks passed." in out)
+    check("doctor: prepend not active, wp-config.php line named", True,
+          "not active: lock 1 covers PHP files, the wp-config.php line covers WordPress" in out)
+    check("cron: nothing to say when all is well", "", php("php", GATE, "cron", f"--data={DATA}").strip())
+    wp("config", "set", "WP_CACHE", "true", "--raw")   # WP-CLI loads the must-use plugin: drop-in created after it
+    sh(f"sed -i '/backoffice-gate: lock 2/d' {ROOT}/wp-config.php")
+    sh(f"printf '<?php\\n' > {ROOT}/wp-content/advanced-cache.php")
+    out = php("php", GATE, "cron", f"--data={DATA}", check_rc=False)
+    check("cron: wp-config.php line reported", True, "FAIL   wp-config.php line first (lock 2)" in out)
+    check("cron: WP_CACHE reported", True, "FAIL   WP_CACHE not true" in out)
+    check("cron: advanced-cache.php set aside", True, "fixed  no advanced-cache.php (page cache)" in out)
+    php("php", GATE, "install", "--profile=wordpress", f"--docroot={ROOT}", f"--data={DATA}", f"--origin={ORIGIN}")
+    check("cron: quiet again after reinstall", "", php("php", GATE, "cron", f"--data={DATA}").strip())
+
+
 def rest_token():
     print("=== token for an AI agent on the REST API")
     out = php("php", GATE, "token:add", "agent", "--paths=/wp-json/*", "--methods=GET", f"--data={DATA}")
@@ -253,6 +271,7 @@ def main():
     cookie = signed_in()
     browser(cookie)
     page_cache_and_htaccess_guards()
+    cron_and_doctor()
     rest_token()
     print()
     if failures:

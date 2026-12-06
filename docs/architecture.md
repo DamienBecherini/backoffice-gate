@@ -30,9 +30,9 @@ When the application sends a request on internally (front controller: WordPress 
 (`REDIRECT_GATE_OK`), and so does a public one (`REDIRECT_GATE_PUBLIC`: a missing file under `/.well-known/` gets the
 application's 404, not the sign-in page). No client can set these environment variables.
 
-Apache cannot read a file's age: expiry is enforced by locks 2 and 3 when present, and always by a cleanup (cron) which
+Apache cannot read a file's age: expiry is enforced by locks 2 and 3 when present, and always by `bin/gate cron`, which
 deletes expired session files; with lock 1 alone, a session can outlive its duration by at most the cron interval.
-The same cron checks that the `.htaccess` block is present and first, restores it and reports when it is not.
+The same cron checks that the `.htaccess` block is present, first and unchanged, restores it and reports when it is not.
 
 The `.htaccess` block never stops rule processing for valid sessions (no `[L]`): it sets an environment variable and only
 redirects when it is missing, so the application's own rules (WordPress front controller…) still run after it.
@@ -149,15 +149,23 @@ configuration, so a VPS).
 - `install --profile <name>`: writes the configuration, the `.htaccess` block between markers, `.user.ini` with
   `--prepend`. People: `user:add`, `user:link`, `user:list`, `user:remove`. Sessions: `session:list`, `session:end`.
   Tokens: `token:add`, `token:list`, `token:revoke`. Cron: `cleanup` (expired sessions and tokens).
-- `doctor`: checks a host (prepend applied, Apache session check working, `/.well-known/` open) and feeds a public list
-  of tested hosts.
+- `cron`, every 5 minutes from the host's cron: deletes expired sessions and tokens; checks that the `.htaccess` block is
+  present, first and identical to what the settings and tokens give, and restores it otherwise; WordPress profile: reports
+  a missing `wp-config.php` line or `WP_CACHE` turned on, sets `advanced-cache.php` aside. Prints only what it fixed or
+  found (cPanel mails a cron job's output), exit code 1 when something is still wrong.
+- `doctor [--via=<url>]`: checks the site on its host with real HTTP requests from the host: PHP version and extensions,
+  HTTPS, the same checks as `cron` (without repairing), then temporary probes (a static file, a PHP file, a file under
+  `/.well-known/`, a session, a token) for: closed without a session, `/.well-known/` open, open with a session,
+  `Cache-Control`, prepend active or not, token in and out of scope. Everything temporary is removed at the end. Later:
+  feeds a public list of tested hosts.
 - Test bench: Docker (Apache + PHP-FPM, like cPanel hosts), one application per profile.
 
 ## Cryptography
 
 Only from maintained libraries: passkeys with `report-uri/passkeys-php` (maintained fork of `lbuchs/WebAuthn`, MIT,
 PHP 8.0+), TOTP with `robthree/twofactorauth`, QR codes drawn locally with `bacon/bacon-qr-code` (SVG, no third-party
-QR service). Requires PHP 8.2+ with openssl, mbstring and sodium.
+QR service). Requires PHP 8.2+ with openssl and mbstring; sodium is optional (Ed25519 passkeys, rare, when OpenSSL
+lacks them: o2switch has no sodium and passkeys work).
 
 ## Sign-in (implemented, 05/12/2026)
 

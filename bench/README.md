@@ -29,7 +29,8 @@ docker compose -f bench/wordpress/docker-compose.yml --profile tools down -v
 It installs WordPress with pretty permalinks, then the gate with `--profile=wordpress`, and checks the `wp-config.php`
 line and constants, every WordPress entry point without a session, lock 2 alone and lock 3 alone, a session through the
 front controller, WordPress sign-in and Site Health in a browser, sign-out, the page cache set aside, the `.htaccess`
-block restored, a token on the REST API, `wp-cron.php` from the command line.
+block restored, `bin/gate doctor` and `bin/gate cron` (wp-config.php line and `WP_CACHE` reported, `advanced-cache.php`
+set aside), a token on the REST API, `wp-cron.php` from the command line.
 
 Unit tests:
 
@@ -52,4 +53,6 @@ docker run --rm -u 1000:1000 -v /mnt/d/Webdev/backoffice-gate:/app -w /app php:8
 8. Tokens: stored nowhere in clear; allowed in scope through the front controller; other methods, other paths, a wrong
    token and a token sent as a cookie refused; same with lock 2 alone; revoked and expired tokens refused (the cron
    deletes the file).
-9. Rate limits: 5 failures for a person, then 429; 10 failures from an address, then 429 for every method.
+9. `bin/gate doctor` (through `--via=http://web`): all checks pass, probes removed. `bin/gate cron`: silent when all is
+   well; block moved down, changed or removed → restored first, other rules kept.
+10. Rate limits: 5 failures for a person, then 429; 10 failures from an address, then 429 for every method.

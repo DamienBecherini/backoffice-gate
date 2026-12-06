@@ -25,7 +25,9 @@ bin/gate user:add alice --display="Alice Martin" --data=<data directory>   # pri
 bin/gate token:add claude --paths=/wp-json/* --methods=GET,POST --days=90 --data=<data directory>   # prints the token once
 ```
 
-Then a cron job every few minutes: `bin/gate cleanup --data=<data directory>`. All commands: `bin/gate help`.
+Then a cron job every 5 minutes: `bin/gate cron --data=<data directory>` (expired sessions and tokens, `.htaccess`
+block restored if needed); WordPress also needs `php <web root>/wp-cron.php`. Check a host: `bin/gate doctor`.
+All commands: `bin/gate help`.
 
 ## Status
 
@@ -34,6 +36,6 @@ Then a cron job every few minutes: `bin/gate cleanup --data=<data directory>`. A
 | Lock 1 (Apache), lock 2 (prepend), sessions, passkeys, TOTP fallback, rate limits, tokens, installer, command line | written; unit tests and an end-to-end test (`bench/`) pass |
 | Tested on o2switch | lock 1, enrollment and passkey sign-in in Chrome with a real passkey, tokens (`docs/hosts/o2switch.md`) |
 | WordPress profile and must-use plugin | written; end-to-end test on a real WordPress (`bench/e2e_wordpress.py`) passes; not yet on a host |
-| Integrity cron, `doctor` | not started |
+| Integrity cron (`bin/gate cron`), host check (`bin/gate doctor`) | written; tested on both benches |
 
 Design: [`docs/architecture.md`](docs/architecture.md). Hosts: [`docs/hosts/`](docs/hosts/).

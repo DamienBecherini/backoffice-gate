@@ -21,7 +21,10 @@ final class Cli
                                                     token for an AI agent or a script (X-Gate-Token header), shown once
           token:list
           token:revoke <name>
-          cleanup                                   delete expired sessions and tokens (cron, every few minutes)
+          cron                                      every 5 minutes from the host's cron: delete expired sessions and
+                                                    tokens, check the .htaccess block (restored if needed) and, for
+                                                    WordPress, wp-config.php and the page cache; prints only problems
+          doctor [--via=<url>]                      check the site on this host with real requests (temporary probes)
 
         TXT;
 
@@ -89,14 +92,27 @@ final class Cli
                     $log->write('sessions-ended', $name);
                     echo $sessions->destroyUser($name) . " session(s) ended.\n";
                     return 0;
+                case 'cron':
                 case 'cleanup':
                 case 'session:cleanup':
                     $sessions->cleanup();
-                    $before = count(glob($config->tokensDir() . '/*') ?: []);
-                    if (count($tokens->all()) !== $before) {
-                        Installer::refreshHtaccess($config);
+                    $tokens->all();   // deletes expired token files; the block check below then drops their rules
+                    $problems = 0;
+                    foreach ((new Integrity($config))->run(true) as [$label, $ok, $detail]) {
+                        if (!$ok || $detail !== '') {
+                            echo ($ok ? 'fixed  ' : 'FAIL   ') . $label . ($detail !== '' ? " ($detail)" : '') . "\n";
+                        }
+                        $problems += $ok ? 0 : 1;
                     }
-                    return 0;
+                    return $problems === 0 ? 0 : 1;
+                case 'doctor':
+                    $failed = 0;
+                    foreach ((new Doctor($config, isset($options['via']) ? (string) $options['via'] : null))->run() as [$label, $ok, $detail]) {
+                        printf("%-6s %s%s\n", $ok ? 'ok' : 'FAIL', $label, $detail !== '' ? "  ($detail)" : '');
+                        $failed += $ok ? 0 : 1;
+                    }
+                    echo $failed === 0 ? "All checks passed.\n" : "$failed check(s) failed.\n";
+                    return $failed === 0 ? 0 : 1;
                 case 'token:add':
                     $name = self::argument($args);
                     $list = fn (string $key) => array_values(array_filter(array_map('trim', explode(',', (string) ($options[$key] ?? '')))));
@@ -134,6 +150,9 @@ final class Cli
         } catch (\InvalidArgumentException $e) {
             fwrite(STDERR, $e->getMessage() . "\n");
             return 2;
+        } catch (\RuntimeException $e) {
+            fwrite(STDERR, $e->getMessage() . "\n");
+            return 1;
         }
     }
 

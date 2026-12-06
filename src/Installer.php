@@ -56,7 +56,7 @@ final class Installer
 
         $this->writeFile("$data/prepend.php", $this->prependStub($data), 0644);
         $this->copyPages($docroot, $data);
-        $this->writeFile("$data/install.json", json_encode(['docroot' => $docroot], JSON_UNESCAPED_SLASHES) . "\n", 0600);
+        $this->writeFile("$data/install.json", json_encode(['docroot' => $docroot, 'profile' => $options['profile'] ?? 'generic'], JSON_UNESCAPED_SLASHES) . "\n", 0600);
         self::writeHtaccess($docroot, $config);
         $this->notes[] = ".htaccess: lock 1, first in $docroot/.htaccess";
         if (($options['profile'] ?? 'generic') === 'wordpress') {

@@ -263,6 +263,30 @@ def tokens():
     check("expired token refused", 302, request("GET", "/api/posts", short)[0])
 
 
+def cron_and_doctor():
+    print("=== bin/gate doctor and bin/gate cron")
+    out = compose("php", "php", GATE, "doctor", "--via=http://web", f"--data={DATA}", user="www-data", check_rc=False)
+    check("doctor: all checks passed", True, "All checks passed." in out)
+    check("doctor: prepend seen on PHP files", True, "lock 2 by prepend on every PHP file (optional)  (active)" in out)
+    check("doctor: probes removed", "", php("sh", "-c", "ls /var/www/site /var/www/site/.well-known | grep gate-doctor || true").strip())
+    check("doctor: temporary token removed", (False, ""),
+          ("gate-doctor" in php("cat", "/var/www/site/.htaccess"), php("ls", "-A", f"{DATA}/tokens").strip()))
+    check("cron: nothing to say when all is well", "", php("php", GATE, "cron", f"--data={DATA}").strip())
+    tampering = {
+        "not first": "sed -i '1i Options -Indexes' /var/www/site/.htaccess",
+        "changed": "sed -i '0,/RewriteRule ^ - \\[E=GATE_OK:1\\]/{/RewriteRule ^ - \\[E=GATE_OK:1\\]/d}' /var/www/site/.htaccess",
+        "missing": "sed -i '/# BEGIN backoffice-gate/,/# END backoffice-gate/d' /var/www/site/.htaccess",
+    }
+    for state, script in tampering.items():
+        php("sh", "-c", script)
+        out = php("php", GATE, "cron", f"--data={DATA}")
+        check(f"cron: block {state} → restored", (True, True),
+              (f"fixed  .htaccess block (lock 1) (was {state}: restored)" in out,
+               php("cat", "/var/www/site/.htaccess").startswith("# BEGIN backoffice-gate")))
+    check("cron: other rules kept", True, "Options -Indexes" in php("cat", "/var/www/site/.htaccess"))
+    check("anonymous refused after the repairs", 302, request("GET", "/assets/style.css")[0])
+
+
 def rate_limits():
     print("=== rate limits")
     headers = {"Content-Type": "application/json", "Origin": ORIGIN}
@@ -283,6 +307,7 @@ def main():
     lock2_alone(cookie)
     command_line(cookie)
     tokens()
+    cron_and_doctor()
     rate_limits()
     print()
     if failures:
