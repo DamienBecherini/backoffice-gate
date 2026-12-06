@@ -10,7 +10,7 @@ final class Cli
     private const USAGE = <<<TXT
         Usage: bin/gate <command> [arguments] [--data=<data directory>]   (or GATE_DATA in the environment)
 
-          install --docroot=<dir> --data=<dir> --origin=https://<host> [--profile=generic] [--site-name=…] [--prepend]
+          install --docroot=<dir> --data=<dir> --origin=https://<host> [--profile=generic] [--site-name=…] [--lang=fr] [--prepend]
           user:add <name> [--display="Full name"]   create a person, print their one-time enrollment link
           user:link <name>                          new enrollment link (new device, lost passkey)
           user:list
@@ -41,6 +41,7 @@ final class Cli
                     'origin' => self::required($options, 'origin'),
                     'profile' => $options['profile'] ?? 'generic',
                     'site_name' => $options['site-name'] ?? null,
+                    'lang' => isset($options['lang']) ? (string) $options['lang'] : null,
                     'prepend' => isset($options['prepend']),
                 ]);
                 echo "Installed.\n  " . implode("\n  ", $notes) . "\nNext: bin/gate user:add <name> --data={$options['data']}\n";

@@ -23,10 +23,12 @@ final class Api
     private readonly Ceremonies $ceremonies;
     private readonly Log $log;
     private readonly string $ip;
+    private readonly I18n $i18n;
 
     public function __construct(private readonly Config $config)
     {
         $this->sessions = new Sessions($config);
+        $this->i18n = I18n::forConfig($config);
         $this->users = new Users($config);
         $this->limiter = new RateLimiter($config);
         $this->ceremonies = new Ceremonies($config);
@@ -37,7 +39,7 @@ final class Api
     public function handle(string $action): never
     {
         if (!Http::isSameOriginJson($this->config)) {
-            Http::json(['error' => 'Bad request.'], 400);
+            Http::json(['error' => $this->i18n->t('Bad request.')], 400);
         }
         $body = Http::jsonBody();
         match ($action) {
@@ -49,7 +51,7 @@ final class Api
             'fallback-options' => $this->fallbackOptions(),
             'fallback-finish' => $this->fallbackFinish($body),
             'logout' => $this->logout(),
-            default => Http::json(['error' => 'Unknown action.'], 404),
+            default => Http::json(['error' => $this->i18n->t('Unknown action.')], 404),
         };
     }
 
@@ -60,7 +62,7 @@ final class Api
         $name = $this->users->findByEnrollmentToken($body['token'] ?? null);
         if ($name === null) {
             $this->failure('enroll-bad-token');
-            Http::json(['error' => 'This link is not valid any more. Ask for a new one.'], 403);
+            Http::json(['error' => $this->i18n->t('This link is not valid any more. Ask for a new one.')], 403);
         }
         [$args, $challenge] = (new Passkeys($this->config))->creationOptions($name, $this->users->find($name));
         $ceremony = $this->ceremonies->start('enroll', ['user' => $name, 'challenge' => Encoding::base64UrlEncode($challenge)]);
@@ -75,7 +77,7 @@ final class Api
         $ceremony = $this->ceremonies->take($body['ceremony'] ?? null, 'enroll');
         if ($name === null || $ceremony === null || $ceremony['user'] !== $name) {
             $this->failure('enroll-bad-ceremony');
-            Http::json(['error' => 'This step has expired. Reload the page.'], 403);
+            Http::json(['error' => $this->i18n->t('This step has expired. Reload the page.')], 403);
         }
         try {
             $passkey = (new Passkeys($this->config))->verifyCreation(
@@ -85,7 +87,7 @@ final class Api
             );
         } catch (\Throwable) {
             $this->failure('enroll-refused', $name);
-            Http::json(['error' => 'The passkey was not accepted.'], 400);
+            Http::json(['error' => $this->i18n->t('The passkey was not accepted.')], 400);
         }
         $label = is_string($body['label'] ?? null) ? trim($body['label']) : '';
         $this->users->addPasskey($name, $passkey['id'], $passkey['public_key'], $passkey['counter'], $label);
@@ -109,13 +111,13 @@ final class Api
         $found = is_string($body['id'] ?? null) ? $this->users->findPasskey($body['id']) : null;
         if ($ceremony === null || $found === null) {
             $this->failure('login-unknown');
-            Http::json(['error' => 'This passkey is not registered here.'], 403);
+            Http::json(['error' => $this->i18n->t('This passkey is not registered here.')], 403);
         }
         [$name, $passkey] = $found;
         $handle = $body['userHandle'] ?? null;
         if (is_string($handle) && $handle !== '' && !hash_equals((string) $this->users->find($name)['handle'], $handle)) {
             $this->failure('login-handle-mismatch', $name);
-            Http::json(['error' => 'This passkey is not registered here.'], 403);
+            Http::json(['error' => $this->i18n->t('This passkey is not registered here.')], 403);
         }
         try {
             $counter = (new Passkeys($this->config))->verifyAssertion(
@@ -128,7 +130,7 @@ final class Api
             );
         } catch (\Throwable) {
             $this->failure('login-refused', $name);
-            Http::json(['error' => 'The passkey was not accepted.'], 403);
+            Http::json(['error' => $this->i18n->t('The passkey was not accepted.')], 403);
         }
         $this->users->passkeyUsed($name, (string) $passkey['id'], $counter);
         $this->signIn($name, 'login-passkey');
@@ -143,7 +145,7 @@ final class Api
         $user = Users::isValidName($name) ? $this->users->find($name) : null;
         if ($user !== null && $this->limiter->blocked("user:$name")) {
             $this->log->write('fallback-blocked', $name, $this->ip);
-            Http::json(['error' => 'Too many attempts. Try again later.'], 429);
+            Http::json(['error' => $this->i18n->t('Too many attempts. Try again later.')], 429);
         }
         $hash = is_string($user['password_hash'] ?? null) ? $user['password_hash'] : null;
         // Always run password_verify, so a missing account takes as long as a wrong password.
@@ -151,7 +153,7 @@ final class Api
         $slice = $hash !== null && $passwordOk ? (new Totp($this->config))->verify((string) $user['totp_secret'], $body['code'] ?? null) : null;
         if ($slice === null || !$this->users->useTotpSlice($name, $slice)) {
             $this->failure('fallback-refused', is_string($name) && $user !== null ? $name : '-', $user !== null ? "user:$name" : null);
-            Http::json(['error' => 'Sign-in failed.'], 403);
+            Http::json(['error' => $this->i18n->t('Sign-in failed.')], 403);
         }
         $this->signIn($name, 'login-fallback');
         Http::json(['ok' => true, 'next' => Paths::safeNext($body['next'] ?? '/')]);
@@ -177,15 +179,15 @@ final class Api
         $session = $this->requireSession();
         $ceremony = $this->ceremonies->take($body['ceremony'] ?? null, 'fallback');
         if ($ceremony === null || $ceremony['user'] !== $session['user']) {
-            Http::json(['error' => 'This step has expired. Reload the page.'], 403);
+            Http::json(['error' => $this->i18n->t('This step has expired. Reload the page.')], 403);
         }
         $password = $body['password'] ?? null;
         if (!is_string($password) || mb_strlen($password) < self::MIN_PASSWORD) {
-            Http::json(['error' => 'The password needs at least ' . self::MIN_PASSWORD . ' characters.'], 400);
+            Http::json(['error' => $this->i18n->t('The password needs at least :n characters.', [':n' => self::MIN_PASSWORD])], 400);
         }
         $slice = (new Totp($this->config))->verify((string) $ceremony['secret'], $body['code'] ?? null);
         if ($slice === null) {
-            Http::json(['error' => 'Wrong code. Check the time of your phone.'], 400);
+            Http::json(['error' => $this->i18n->t('Wrong code. Check the time of your phone.')], 400);
         }
         $this->users->setFallback($session['user'], password_hash($password, PASSWORD_DEFAULT), (string) $ceremony['secret']);
         $this->users->useTotpSlice($session['user'], $slice);
@@ -214,7 +216,7 @@ final class Api
     {
         $session = $this->sessions->get($_COOKIE[$this->config->cookieName()] ?? null);
         if ($session === null || $this->users->find($session['user']) === null) {
-            Http::json(['error' => 'Sign in first.'], 401);
+            Http::json(['error' => $this->i18n->t('Sign in first.')], 401);
         }
         return $session;
     }
@@ -223,7 +225,7 @@ final class Api
     {
         if ($this->limiter->blocked(RateLimiter::ipKey($this->ip)) || $this->limiter->blocked('all')) {
             $this->log->write('blocked', '-', $this->ip);
-            Http::json(['error' => 'Too many attempts. Try again later.'], 429);
+            Http::json(['error' => $this->i18n->t('Too many attempts. Try again later.')], 429);
         }
     }
 

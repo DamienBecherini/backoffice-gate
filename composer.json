@@ -2,7 +2,7 @@
     "name": "backoffice-gate/backoffice-gate",
     "description": "Login gate in front of a PHP back office on shared hosting: passkeys, TOTP fallback, tokens for AI agents.",
     "type": "project",
-    "license": "proprietary",
+    "license": "MIT",
     "require": {
         "php": ">=8.2",
         "bacon/bacon-qr-code": "^3.1",

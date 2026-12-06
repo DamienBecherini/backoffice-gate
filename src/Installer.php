@@ -38,17 +38,25 @@ final class Installer
 
         $data = $this->dataDir($options['data'], $docroot);
         $configFile = "$data/config.php";
+        $lang = $options['lang'] ?? null;
+        if ($lang !== null && preg_match('/\A[a-z]{2}\z/', $lang) !== 1) {
+            throw new \InvalidArgumentException('lang: a two-letter code, e.g. fr');
+        }
         if (!is_file($configFile)) {
             $config = [
                 'site_name' => $options['site_name'] ?? (string) parse_url($origin, PHP_URL_HOST),
                 'origin' => $origin,
+                'lang' => $lang ?? 'en',
                 'profile' => $options['profile'] ?? 'generic',
                 'protect' => $profile['protect'],
                 'public' => $profile['public'],
             ];
-            $this->writeFile($configFile, "<?php\n\n// backoffice-gate settings (bin/gate install). See docs/architecture.md.\nreturn "
-                . var_export($config, true) . ";\n", 0600);
+            $this->writeConfig($configFile, $config);
             $this->notes[] = "settings: $configFile";
+        } elseif ($lang !== null) {
+            $config = require $configFile;
+            $this->writeConfig($configFile, ['lang' => $lang] + (is_array($config) ? $config : []));
+            $this->notes[] = "settings kept, language set to $lang: $configFile";
         } else {
             $this->notes[] = "settings kept: $configFile";
         }
@@ -215,6 +223,13 @@ final class Installer
 
             PHP, 0644);
         $this->notes[] = "sign-in pages: $target/";
+    }
+
+    /** @param array<string, mixed> $config */
+    private function writeConfig(string $file, array $config): void
+    {
+        $this->writeFile($file, "<?php\n\n// backoffice-gate settings (bin/gate install). See docs/architecture.md.\nreturn "
+            . var_export($config, true) . ";\n", 0600);
     }
 
     /** Text the wp-config.php line carries; the must-use plugin looks for it. */

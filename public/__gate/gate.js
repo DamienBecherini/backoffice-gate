@@ -8,6 +8,10 @@ const toBuffer = (text) => {
 const toText = (buffer) => btoa(String.fromCharCode(...new Uint8Array(buffer)))
   .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 
+// Translations of the texts below, handed over by the page (English text → translation).
+const i18n = JSON.parse(document.body.dataset.i18n || '{}');
+const t = (text, n = '') => (i18n[text] || text).replace(':n', n);
+
 const message = (text, isError = true) => {
   const box = document.querySelector('.message');
   box.textContent = text;
@@ -21,13 +25,13 @@ async function api(action, body = {}) {
     credentials: 'same-origin',
     body: JSON.stringify(body),
   });
-  const data = await response.json().catch(() => ({ error: 'Unexpected answer from the server.' }));
-  if (!response.ok) throw new Error(data.error || 'Error ' + response.status);
+  const data = await response.json().catch(() => ({ error: t('Unexpected answer from the server.') }));
+  if (!response.ok) throw new Error(data.error || t('Error :n', response.status));
   return data;
 }
 
 const webAuthnError = (error) => error.name === 'NotAllowedError'
-  ? 'Cancelled, or no passkey for this site on this device.'
+  ? t('Cancelled, or no passkey for this site on this device.')
   : error.message;
 
 async function passkeyLogin(next) {
@@ -70,7 +74,7 @@ function onLoginPage() {
     return;
   }
   document.getElementById('passkey-login').addEventListener('click', () => {
-    message('Waiting for your passkey…', false);
+    message(t('Waiting for your passkey…'), false);
     passkeyLogin(next).then(go, (e) => message(webAuthnError(e)));
   });
   document.getElementById('fallback-login').addEventListener('submit', (event) => {
@@ -90,8 +94,8 @@ function onEnrollPage() {
   let ceremony = '';
 
   document.getElementById('passkey-create').addEventListener('click', async () => {
-    if (!token) { message('This link is incomplete. Open the full link you received.'); return; }
-    message('Follow the instructions of your device…', false);
+    if (!token) { message(t('This link is incomplete. Open the full link you received.')); return; }
+    message(t('Follow the instructions of your device…'), false);
     try {
       await passkeyCreate(token, document.getElementById('label').value);
       const setup = await api('fallback-options');

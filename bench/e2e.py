@@ -300,6 +300,18 @@ def rate_limits():
           request("POST", "/__gate/api.php?action=login-options", headers, "{}")[0])
 
 
+def french():
+    print("=== French (install --lang=fr on an existing site)")
+    php("php", GATE, "install", "--docroot=/var/www/site", f"--data={DATA}", f"--origin={ORIGIN}", "--lang=fr", "--prepend")
+    time.sleep(3)   # config.php is PHP: OPcache revalidates it every 2 s
+    body = request("GET", "/__gate/login.php")[2]
+    check("sign-in page in French", (True, True), ('<html lang="fr">' in body, "Se connecter avec une clé d’accès" in body))
+    check("gate.js texts handed over in French", True, "En attente de votre clé d’accès" in body.replace("&quot;", '"'))
+    status, _, data = request("POST", "/__gate/api.php?action=enroll-options", {"Content-Type": "application/json", "Origin": ORIGIN},
+                              json.dumps({"token": "nope"}))
+    check("API message in French", (403, "Ce lien n’est plus valable. Demandez-en un nouveau."), (status, json.loads(data)["error"]))
+
+
 def main():
     enroll_path = setup()
     check_locks_from_outside()
@@ -308,6 +320,7 @@ def main():
     command_line(cookie)
     tokens()
     cron_and_doctor()
+    french()
     rate_limits()
     print()
     if failures:

@@ -21,6 +21,7 @@ namespace BackofficeGate\WordPress;
 use BackofficeGate\Config;
 use BackofficeGate\Gate;
 use BackofficeGate\Http;
+use BackofficeGate\I18n;
 use BackofficeGate\Installer;
 use BackofficeGate\Log;
 use BackofficeGate\Sessions;
@@ -67,15 +68,16 @@ final class Plugin
         $htaccess = (string) @file_get_contents(self::docroot($config) . '/.htaccess');
         $wpConfig = self::wpConfigFile();
         $cache = WP_CONTENT_DIR . '/advanced-cache.php';
+        $t = self::i18n();
         return [
-            ['.htaccess block first (lock 1)', str_starts_with($htaccess, Installer::BEGIN) && str_contains($htaccess, Installer::END), ''],
-            ['wp-config.php loads the gate first (lock 2)', $wpConfig !== null && self::wpConfigHasLine((string) file_get_contents($wpConfig)),
-                $wpConfig ?? 'wp-config.php not found'],
-            ['must-use plugin (lock 3)', true, ''],
-            ['no page cache: WP_CACHE false', !(defined('WP_CACHE') && WP_CACHE), ''],
-            ['no page cache: no advanced-cache.php', !is_file($cache), ''],
-            ['WordPress cron run by the host (DISABLE_WP_CRON)', defined('DISABLE_WP_CRON') && DISABLE_WP_CRON,
-                'wp-cron.php called over HTTP is refused by the gate'],
+            [$t->t('.htaccess block first (lock 1)'), str_starts_with($htaccess, Installer::BEGIN) && str_contains($htaccess, Installer::END), ''],
+            [$t->t('wp-config.php loads the gate first (lock 2)'), $wpConfig !== null && self::wpConfigHasLine((string) file_get_contents($wpConfig)),
+                $wpConfig ?? $t->t('wp-config.php not found')],
+            [$t->t('must-use plugin (lock 3)'), true, ''],
+            [$t->t('no page cache: WP_CACHE false'), !(defined('WP_CACHE') && WP_CACHE), ''],
+            [$t->t('no page cache: no advanced-cache.php'), !is_file($cache), ''],
+            [$t->t('WordPress cron run by the host (DISABLE_WP_CRON)'), defined('DISABLE_WP_CRON') && DISABLE_WP_CRON,
+                $t->t('wp-cron.php called over HTTP is refused by the gate')],
         ];
     }
 
@@ -124,19 +126,26 @@ final class Plugin
     /** @return array<string, mixed> */
     private static function siteHealthResult(Config $config): array
     {
+        $t = self::i18n();
         $failed = array_filter(self::checks($config), static fn (array $check): bool => !$check[1]);
         $items = '';
         foreach (self::checks($config) as [$label, $ok, $detail]) {
             $items .= '<li>' . ($ok ? '✓ ' : '✗ ') . esc_html($label) . ($detail !== '' && !$ok ? ' — ' . esc_html($detail) : '') . '</li>';
         }
         return [
-            'label' => $failed === [] ? 'The back office is behind backoffice-gate' : 'backoffice-gate: some protections are missing',
+            'label' => $failed === [] ? $t->t('The back office is behind backoffice-gate') : $t->t('backoffice-gate: some protections are missing'),
             'status' => $failed === [] ? 'good' : 'critical',
-            'badge' => ['label' => 'Security', 'color' => $failed === [] ? 'blue' : 'red'],
-            'description' => "<ul>$items</ul>",
-            'actions' => $failed === [] ? '' : '<p>Run <code>bin/gate install --profile=wordpress</code> again on the server.</p>',
+            'badge' => ['label' => $t->t('Security'), 'color' => $failed === [] ? 'blue' : 'red'],
+            'description' => "<ul>$items</ul><p>" . esc_html($t->t('WordPress may report that no page cache is detected: that is on purpose. On a back office, a page cache would run before the gate\'s protection inside WordPress and could serve stale pages to the static export. Do not install a page cache plugin; an object cache (Redis) is fine.')) . '</p>',
+            'actions' => $failed === [] ? '' : '<p>' . strtr(esc_html($t->t('Run :command again on the server.')), [':command' => '<code>bin/gate install --profile=wordpress</code>']) . '</p>',
             'test' => 'backoffice_gate',
         ];
+    }
+
+    /** WordPress's language, else English. */
+    private static function i18n(): I18n
+    {
+        return new I18n(function_exists('get_locale') ? strtolower(substr((string) get_locale(), 0, 2)) : 'en');
     }
 
     private static function docroot(Config $config): string

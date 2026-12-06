@@ -16,6 +16,7 @@ final class Config
         'protect' => ['/*'],
         'public' => ['/.well-known/*'],
         'enrollment_lifetime' => 259200,   // seconds (72 h)
+        'lang' => 'en',                    // texts shown to people: en, or a catalogue in lang/ (fr)
     ];
 
     /** @param array<string, mixed> $values */
