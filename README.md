@@ -38,4 +38,5 @@ All commands: `bin/gate help`.
 | WordPress profile and must-use plugin | written; end-to-end test on a real WordPress (`bench/e2e_wordpress.py`) passes; tested on o2switch |
 | Integrity cron (`bin/gate cron`), host check (`bin/gate doctor`) | written; tested on both benches and on o2switch |
 
-Design: [`docs/architecture.md`](docs/architecture.md). Hosts: [`docs/hosts/`](docs/hosts/).
+Design: [`docs/architecture.md`](docs/architecture.md). Threat model: [`docs/threat-model.md`](docs/threat-model.md).
+Hosts: [`docs/hosts/`](docs/hosts/). Reporting a vulnerability: [`SECURITY.md`](SECURITY.md). Licence: MIT.
