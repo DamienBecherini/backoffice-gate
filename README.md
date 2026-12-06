@@ -30,7 +30,7 @@ Then a cron job every few minutes: `bin/gate session:cleanup --data=<data direct
 | Part | State |
 |---|---|
 | Lock 1 (Apache), lock 2 (prepend), sessions, passkeys, TOTP fallback, rate limits, installer, command line | written; unit tests and an end-to-end test (`bench/`) pass |
-| Tested on o2switch | lock 1 only so far (proof of concept, `docs/hosts/o2switch.md`) |
+| Tested on o2switch | lock 1, enrollment and passkey sign-in in Chrome with a real passkey (`docs/hosts/o2switch.md`) |
 | Tokens for AI agents, WordPress profile and must-use plugin, integrity cron, `doctor` | not started |
 
 Design: [`docs/architecture.md`](docs/architecture.md). Hosts: [`docs/hosts/`](docs/hosts/).

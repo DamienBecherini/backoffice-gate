@@ -31,6 +31,11 @@ The same cron checks that the `.htaccess` block is present and first, restores i
 The `.htaccess` block never stops rule processing for valid sessions (no `[L]`): it sets an environment variable and only
 redirects when it is missing, so the application's own rules (WordPress front controller…) still run after it.
 
+Responses to a valid session get `Cache-Control: private, no-cache` (`mod_headers`, only when the application did not set
+its own): the browser must ask again every time (a 304 when nothing changed), so a file seen during a session, such as a
+static file or a backup, cannot be reopened from the browser cache after signing out. Found on o2switch, which sends
+static files without `Cache-Control`.
+
 ## Always public
 
 - `/.well-known/` — certificate renewal (cPanel AutoSSL, Let's Encrypt). Blocking it takes the site down within 3 months.

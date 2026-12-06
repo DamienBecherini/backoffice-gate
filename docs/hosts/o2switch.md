@@ -62,6 +62,27 @@ mod_lsapi only reads per-directory settings when the host enables them (`lsapi_e
 3. Subdomain over SSH: `uapi SubDomain addsubdomain domain=<name> rootdomain=<domain> dir=<name>.<domain>`. On
    05/12/2026 the command printed a PHP fatal error from an o2switch hook (`uapi_addsubdomain_rate_limiter.php`) but
    succeeded (`status: 1`).
+4. HTTPS certificate: a new subdomain gets a self-signed certificate, and AutoSSL cannot be started over SSH (« You do
+   not have the feature autossl »). Issue one in cPanel « Let's Encrypt™ SSL » (o2switch's own tool) before enrolling:
+   browsers refuse passkeys on a page whose certificate they do not trust. The gate keeps `/.well-known/` open, so the
+   validation goes through.
+
+## Tested on 06/12/2026 (gate, PHP 8.3, HTTPS)
+
+Release built with `composer install --no-dev` and copied to the account (`bin`, `src`, `public`, `profiles`, `vendor`);
+`bin/gate install` without `--prepend` (lock 1 only, see above). In Chrome on Windows, with a real passkey:
+
+- without a session: home page, PHP file called directly, static file and database backup → sign-in page;
+  `/.well-known/` and the gate's pages open; API calls from another origin refused;
+- enrollment from the one-time link, passkey stored by Chrome in Google Password Manager: the first time on a computer,
+  Google asks for the screen lock code of a phone already signed in (or a « Yes » on that phone) to unlock its encrypted
+  passkey store. That screen is Google's, not the gate's: warn people in the enrollment instructions;
+- signed in: everything open, session cookie not readable by the page's JavaScript; signed out: everything refused;
+- passkey sign-in from a protected page, back to that page;
+- found here: static files viewed during a session stayed in the browser cache after signing out (the host sends them
+  with `Last-Modified` and no `Cache-Control`, so browsers keep them). Fixed in the `.htaccess` block, checked again on
+  the host: responses to a session carry `Cache-Control: private, no-cache`, and after signing out the browser asks the
+  server again and is refused.
 
 ## To test
 
