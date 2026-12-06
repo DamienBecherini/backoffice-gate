@@ -182,9 +182,11 @@ final class Api
     private function fallbackFinish(array $body): never
     {
         $session = $this->requireSession();
-        $ceremony = $this->ceremonies->take($body['ceremony'] ?? null, 'fallback');
+        $expired = fn () => Http::json(['error' => $this->i18n->t(
+            'This step has expired. Delete the entry added to your authenticator app, then start again from the sign-in page.')], 403);
+        $ceremony = $this->ceremonies->peek($body['ceremony'] ?? null, 'fallback');
         if ($ceremony === null || $ceremony['user'] !== $session['user']) {
-            Http::json(['error' => $this->i18n->t('This step has expired. Reload the page.')], 403);
+            $expired();
         }
         $password = $body['password'] ?? null;
         if (!is_string($password) || mb_strlen($password) < self::MIN_PASSWORD) {
@@ -193,6 +195,9 @@ final class Api
         $slice = (new Totp($this->config))->verify((string) $ceremony['secret'], $body['code'] ?? null);
         if ($slice === null) {
             Http::json(['error' => $this->i18n->t('Wrong code. Check the time of your phone.')], 400);
+        }
+        if ($this->ceremonies->take($body['ceremony'], 'fallback') === null) {
+            $expired();  // used by another request meanwhile
         }
         $this->users->setFallback($session['user'], password_hash($password, PASSWORD_DEFAULT), (string) $ceremony['secret']);
         $this->users->useTotpSlice($session['user'], $slice);

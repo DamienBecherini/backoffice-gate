@@ -92,6 +92,19 @@ function onEnrollPage() {
   if (token) history.replaceState(null, '', window.location.pathname);
   const show = (id) => document.querySelectorAll('section').forEach((s) => { s.hidden = s.id !== id; });
   let ceremony = '';
+  const toFallback = async () => {
+    const setup = await api('fallback-options');
+    ceremony = setup.ceremony;
+    document.getElementById('qr').src = setup.qr;
+    document.getElementById('secret').textContent = setup.secret;
+    document.getElementById('min-password').textContent = setup.minPassword;
+    message('', false);
+    show('step-fallback');
+  };
+  if (window.location.hash === '#backup') {
+    document.getElementById('passkey-done').hidden = true;
+    toFallback().catch((e) => message(e.message));
+  }
 
   document.getElementById('passkey-create').addEventListener('click', async () => {
     if (!token) { message(t('This link is incomplete. Open the full link you received.')); return; }
@@ -105,13 +118,7 @@ function onEnrollPage() {
         message(t('This device already has a passkey for this account: confirm with it to continue.'), false);
         await passkeyLogin('/', token);
       }
-      const setup = await api('fallback-options');
-      ceremony = setup.ceremony;
-      document.getElementById('qr').src = setup.qr;
-      document.getElementById('secret').textContent = setup.secret;
-      document.getElementById('min-password').textContent = setup.minPassword;
-      message('', false);
-      show('step-fallback');
+      await toFallback();
     } catch (e) {
       message(webAuthnError(e));
     }

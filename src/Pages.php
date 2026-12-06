@@ -32,6 +32,7 @@ final class Pages
         $this->render('login', $this->t('Sign in'), $signedIn !== null ? <<<HTML
             <p>{$this->t('You are signed in as :user.', [':user' => '<strong>' . $this->e($signedIn['user']) . '</strong>'], false)}</p>
             <p><a class="button" href="{$this->e($next)}">{$this->t('Continue')}</a></p>
+            {$this->backupOffer($signedIn['user'])}
             <p><button type="button" class="link" id="logout">{$this->t('Sign out')}</button></p>
             <p class="message" role="status"></p>
             HTML : <<<HTML
@@ -49,6 +50,15 @@ final class Pages
             HTML, ['next' => $next]);
     }
 
+    /** Link to set up the backup method, for a signed-in person who has none. */
+    private function backupOffer(string $user): string
+    {
+        if (isset((new Users($this->config))->find($user)['totp_secret'])) {
+            return '';
+        }
+        return '<p><a href="/__gate/enroll.php#backup">' . $this->t('Set up a backup method (password and code)') . '</a></p>';
+    }
+
     public function enroll(): never
     {
         $this->render('enroll', $this->t('Create your passkey'), <<<HTML
@@ -59,7 +69,7 @@ final class Pages
                 <p><button type="button" id="passkey-create">{$this->t('Create my passkey')}</button></p>
             </section>
             <section id="step-fallback" hidden>
-                <p><strong>{$this->t('Passkey created, you are signed in.')}</strong></p>
+                <p id="passkey-done"><strong>{$this->t('Passkey created, you are signed in.')}</strong></p>
                 <p>{$this->t('Recommended: a backup method, if you ever lose this device. Scan this code with an authenticator app, then choose a password.')}</p>
                 <img id="qr" alt="{$this->t('QR code for the authenticator app')}">
                 <p class="small">{$this->t('Or type this key in the app:')} <code id="secret"></code></p>
@@ -69,6 +79,7 @@ final class Pages
                     <button>{$this->t('Save the backup method')}</button>
                 </form>
                 <p><a href="/">{$this->t('Skip and continue')}</a></p>
+                <p class="small">{$this->t('You can set it up later from the sign-in page, while signed in.')}</p>
             </section>
             <section id="step-done" hidden>
                 <p><strong>{$this->t('All set.')}</strong></p>

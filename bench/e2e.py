@@ -151,12 +151,21 @@ def browser_flows(enroll_path):
         page.wait_for_selector("#step-fallback", state="visible", timeout=15000)
         check("passkey created, session cookie set", 64, len(session_cookie(context) or ""))
         secret = page.text_content("#secret").strip()
+        cookie = {"Cookie": "gate=" + session_cookie(context)}
+        check("no backup method yet: the sign-in page offers it", True,
+              "/__gate/enroll.php#backup" in request("GET", "/__gate/login.php", cookie)[2])
         page.fill("#fallback-setup input[name=password]", PASSWORD)
+        page.fill("#fallback-setup input[name=code]", "000000" if totp(secret) != "000000" else "111111")
+        page.click("#fallback-setup button")
+        page.wait_for_selector(".message.error")
+        check("wrong code: said so, the step goes on", "Wrong code. Check the time of your phone.", page.text_content(".message").strip())
         page.fill("#fallback-setup input[name=code]", totp(secret))
         setup_code = totp(secret)
         page.click("#fallback-setup button")
         page.wait_for_selector("#step-done", state="visible", timeout=10000)
         check("fallback method saved", True, page.is_visible("#step-done"))
+        check("backup method set: no more offer", False,
+              "/__gate/enroll.php#backup" in request("GET", "/__gate/login.php", cookie)[2])
         check("enrollment link single use", 403, request("POST", "/__gate/api.php?action=enroll-options",
               {"Content-Type": "application/json", "Origin": ORIGIN},
               json.dumps({"token": enroll_path.split("token=")[1]}))[0])
@@ -209,6 +218,10 @@ def browser_flows(enroll_path):
               page.is_visible("#step-fallback") and len(session_cookie(context) or "") == 64)
         check("that link is used up", 403, request("POST", "/__gate/api.php?action=enroll-options",
               {"Content-Type": "application/json", "Origin": ORIGIN}, json.dumps({"token": link.split("token=")[1]}))[0])
+        page.goto("about:blank")   # from enroll.php, only the fragment would change: no new page
+        page.goto(ORIGIN + "/__gate/enroll.php#backup")
+        page.wait_for_selector("#step-fallback", state="visible", timeout=10000)
+        check("#backup: the backup step, straight away", (True, False), (page.is_visible("#step-fallback"), page.is_visible("#passkey-done")))
         check("no second passkey stored", "passkeys: 1", re.search(r"passkeys: \d+",
               php("php", GATE, "user:list", f"--data={DATA}")).group(0))
         cookie = {"Cookie": "gate=" + session_cookie(context)}

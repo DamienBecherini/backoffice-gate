@@ -32,6 +32,8 @@ return [
     'Save the backup method' => 'Enregistrer la méthode de secours',
     'Skip and continue' => 'Passer et continuer',
     'All set.' => 'C’est prêt.',
+    'You can set it up later from the sign-in page, while signed in.' => 'Vous pourrez la configurer plus tard depuis la page de connexion, une fois connecté.',
+    'Set up a backup method (password and code)' => 'Ajouter une méthode de secours (mot de passe et code)',
 
     // gate.js
     'Unexpected answer from the server.' => 'Réponse inattendue du serveur.',
@@ -53,6 +55,8 @@ return [
     'Too many attempts. Try again later.' => 'Trop de tentatives. Réessayez plus tard.',
     'Sign-in failed.' => 'La connexion a échoué.',
     'The password needs at least :n characters.' => 'Le mot de passe doit contenir au moins :n caractères.',
+    'This step has expired. Delete the entry added to your authenticator app, then start again from the sign-in page.'
+        => 'Cette étape a expiré. Supprimez l’entrée ajoutée dans votre application d’authentification, puis recommencez depuis la page de connexion.',
     'Wrong code. Check the time of your phone.' => 'Code incorrect. Vérifiez l’heure de votre téléphone.',
     'Sign in first.' => 'Connectez-vous d’abord.',
 
