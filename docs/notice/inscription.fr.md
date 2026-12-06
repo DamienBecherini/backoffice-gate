@@ -33,7 +33,7 @@ transférez à personne : la première personne qui l'ouvre crée la clé.
    application d'authentification, choisissez un mot de passe d'au moins 12 caractères, puis saisissez le code à six
    chiffres affiché par l'application. Vous avez 30 minutes, et une faute de frappe se corrige sans tout recommencer.
    Vous pouvez aussi passer cette étape et la faire plus tard : une fois connecté, la page de connexion propose
-   « Ajouter une méthode de secours ».
+   « Ajouter une méthode de secours » et vous demande encore une fois votre clé d'accès.
 4. « C'est prêt. » : c'est terminé.
 
 ## Ensuite

@@ -221,17 +221,39 @@ def browser_flows(enroll_path):
         context.clear_cookies()
         page.goto(link)
         page.click("#passkey-create")
-        page.wait_for_selector("#step-fallback", state="visible", timeout=15000)
-        check("signed in with the existing passkey, on to the backup method", True,
-              page.is_visible("#step-fallback") and len(session_cookie(context) or "") == 64)
+        page.wait_for_selector("#step-done", state="visible", timeout=15000)
+        check("signed in with the existing passkey; a backup method exists: not offered again", (True, False),
+              (len(session_cookie(context) or "") == 64, page.is_visible("#step-fallback")))
         check("that link is used up", 403, request("POST", "/__gate/api.php?action=enroll-options",
               {"Content-Type": "application/json", "Origin": ORIGIN}, json.dumps({"token": link.split("token=")[1]}))[0])
-        page.goto("about:blank")   # from enroll.php, only the fragment would change: no new page
-        page.goto(ORIGIN + "/__gate/enroll.php#backup")
-        page.wait_for_selector("#step-fallback", state="visible", timeout=10000)
-        check("#backup: the backup step, straight away", (True, False), (page.is_visible("#step-fallback"), page.is_visible("#passkey-done")))
         check("no second passkey stored", "passkeys: 1", re.search(r"passkeys: \d+",
               php("php", GATE, "user:list", f"--data={DATA}")).group(0))
+
+        print("=== backup method: only after the passkey, never replaced")
+        api = {"Cookie": "gate=" + session_cookie(context), "Content-Type": "application/json", "Origin": ORIGIN}
+        check("a session alone cannot ask for the backup step", 404, request("POST", "/__gate/api.php?action=fallback-options", api, "{}")[0])
+        page.goto("about:blank")   # from enroll.php, only the fragment would change: no new page
+        page.goto(ORIGIN + "/__gate/enroll.php#backup")
+        page.wait_for_selector("#step-confirm", state="visible", timeout=10000)
+        page.click("#passkey-confirm")
+        page.wait_for_selector("#step-done", state="visible", timeout=15000)
+        check("#backup with a backup method already: nothing to replace it with", False, page.is_visible("#step-fallback"))
+        check("removed from the command line", True, "removed" in php("php", GATE, "fallback:remove", "alice", f"--data={DATA}"))
+        check("…which ends the sessions", 302, request("GET", "/", api)[0])
+        page.goto("about:blank")
+        page.goto(ORIGIN + "/__gate/enroll.php#backup")
+        page.wait_for_selector("#step-confirm", state="visible", timeout=10000)
+        check("#backup: the passkey first", (True, False), (page.is_visible("#step-confirm"), page.is_visible("#step-fallback")))
+        page.click("#passkey-confirm")
+        page.wait_for_selector("#step-fallback", state="visible", timeout=15000)
+        check("passkey confirmed: the backup step, signed in", (True, False, 64),
+              (page.is_visible("#step-fallback"), page.is_visible("#passkey-done"), len(session_cookie(context) or "")))
+        secret = page.text_content("#secret").strip()
+        page.fill("#fallback-setup input[name=password]", PASSWORD)
+        page.fill("#fallback-setup input[name=code]", totp(secret))
+        page.click("#fallback-setup button")
+        page.wait_for_selector("#step-done", state="visible", timeout=10000)
+        check("backup method set again", True, "fallback: yes" in php("php", GATE, "user:list", f"--data={DATA}"))
         cookie = {"Cookie": "gate=" + session_cookie(context)}
 
         browser.close()

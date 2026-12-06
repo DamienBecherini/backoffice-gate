@@ -28,7 +28,8 @@ bin/gate token:add claude --paths="/wp-json/mcp/*" --methods=GET,POST,DELETE --d
 Connecting an AI agent (WordPress MCP Adapter, Claude Code): [`docs/agents.md`](docs/agents.md).
 Text to send people with their enrollment link: [`docs/notice/`](docs/notice/) (English, French).
 Lost device: `bin/gate passkey:list <name>`, then `passkey:remove <name> <number>`, or `user:reset <name>` (every passkey
-and the backup method removed, new link).
+and the backup method removed, new link). Backup method to set again: `fallback:remove <name>`; it is never replaced
+from the web.
 
 Then a cron job every 5 minutes: `bin/gate cron --data=<data directory>` (expired sessions and tokens, `.htaccess`
 block restored if needed); WordPress also needs `php <web root>/wp-cron.php`. Check a host: `bin/gate doctor`.

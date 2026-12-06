@@ -36,8 +36,8 @@ mod_lsapi only reads per-directory settings when the host enables them (`lsapi_e
 3. **Machine tokens checked by Apache** too, with the same existing-file mechanism and rules generated per token (paths,
    methods).
 4. **The prepend lock is optional.** On an account that holds only the protected site (the usual case for a client:
-   back office plus static site), it can be set account-wide in the PHP selector; the script returns at once outside the
-   protected document roots. Not done on accounts that also run other production sites.
+   back office plus static site), it can be set account-wide in the PHP selector. Not done on accounts that also run other sites: the script would
+   apply this site's settings to every one of them.
 5. **WordPress** (`docs/architecture.md`, « WordPress profile »): the prepend is replaced by one line at the top of
    `wp-config.php` (lock 2), plus the must-use plugin (lock 3), which refuses requests without a session before any
    regular plugin loads, puts the `.htaccess` block back first whenever WordPress rewrites the file, and keeps the page

@@ -30,7 +30,7 @@ it: whoever opens it first creates the passkey.
 3. **Backup method (recommended)**, in case you lose this device: scan the QR code with your authenticator app, choose
    a password of 12 characters at least, then type the six-digit code the app shows. You have 30 minutes, and a typo
    can be corrected without starting over. You can also skip this step and do it later: once signed in, the sign-in
-   page offers "Set up a backup method".
+   page offers "Set up a backup method" and asks for your passkey once more.
 4. "All set.": you are done.
 
 ## Afterwards

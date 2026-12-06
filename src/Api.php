@@ -10,14 +10,16 @@ namespace BackofficeGate;
  * enroll-options, enroll-finish       first passkey, from a one-time enrollment link
  * login-options, login-finish         sign in with a passkey (with the enrollment token: also uses up that link)
  * fallback-login                      sign in with password + TOTP code
- * fallback-options, fallback-finish   set up password + TOTP (signed in)
+ * fallback-finish                     set up password + TOTP
  * logout
+ *
+ * The backup method can only be set up with a step handed over right after a passkey was created or checked
+ * (enroll-finish, or login-finish asked with `fallback`), and only when the person has none: a stolen session, or a
+ * script injected into the application, cannot give itself a password and a code that would outlast the session.
  */
 final class Api
 {
     private const MIN_PASSWORD = 12;
-    /** Setting up the backup method asks for a recent sign-in: a stolen session must not become a lasting access. */
-    private const FRESH_SESSION = 1800;
 
     private readonly Sessions $sessions;
     private readonly Users $users;
@@ -50,7 +52,6 @@ final class Api
             'login-options' => $this->loginOptions(),
             'login-finish' => $this->loginFinish($body),
             'fallback-login' => $this->fallbackLogin($body),
-            'fallback-options' => $this->fallbackOptions(),
             'fallback-finish' => $this->fallbackFinish($body),
             'logout' => $this->logout(),
             default => Http::json(['error' => $this->i18n->t('Unknown action.')], 404),
@@ -66,8 +67,10 @@ final class Api
             $this->failure('enroll-bad-token');
             Http::json(['error' => $this->i18n->t('This link has been used or has expired. Ask for a new one.')], 403);
         }
+        $this->countAsk();
         [$args, $challenge] = (new Passkeys($this->config))->creationOptions($name, $this->users->find($name));
-        $ceremony = $this->ceremonies->start('enroll', ['user' => $name, 'challenge' => Encoding::base64UrlEncode($challenge)]);
+        $ceremony = $this->ceremonies->start('enroll', ['user' => $name, 'challenge' => Encoding::base64UrlEncode($challenge)])
+            ?? $this->tooMany();
         Http::json(['ceremony' => $ceremony, 'options' => $args, 'user' => $this->users->find($name)['display']]);
     }
 
@@ -97,14 +100,15 @@ final class Api
             Http::json(['error' => $this->i18n->t('This link has been used or has expired. Ask for a new one.')], 403);
         }
         $this->signIn($name, 'enrolled');
-        Http::json(['ok' => true]);
+        Http::json(['ok' => true] + $this->fallbackOffer($name));
     }
 
     private function loginOptions(): never
     {
         $this->refuseIfBlocked();
+        $this->countAsk();
         [$args, $challenge] = (new Passkeys($this->config))->requestOptions();
-        $ceremony = $this->ceremonies->start('login', ['challenge' => Encoding::base64UrlEncode($challenge)]);
+        $ceremony = $this->ceremonies->start('login', ['challenge' => Encoding::base64UrlEncode($challenge)]) ?? $this->tooMany();
         Http::json(['ceremony' => $ceremony, 'options' => $args]);
     }
 
@@ -144,7 +148,8 @@ final class Api
             $this->log->write('enrollment-existing-passkey', $name);
         }
         $this->signIn($name, 'login-passkey');
-        Http::json(['ok' => true, 'next' => Paths::safeNext($body['next'] ?? '/')]);
+        Http::json(['ok' => true, 'next' => Paths::safeNext($body['next'] ?? '/')]
+            + (($body['fallback'] ?? false) === true ? $this->fallbackOffer($name) : []));
     }
 
     /** @param array<string, mixed> $body */
@@ -168,25 +173,36 @@ final class Api
             $this->failure('fallback-refused', $user !== null ? $name : '-', $userKey, true);
             Http::json(['error' => $this->i18n->t('Sign-in failed.')], 403);
         }
+        if (password_needs_rehash($hash, PASSWORD_DEFAULT)) {
+            $this->users->setPasswordHash($name, password_hash((string) $body['password'], PASSWORD_DEFAULT));
+        }
         $this->signIn($name, 'login-fallback');
         Http::json(['ok' => true, 'next' => Paths::safeNext($body['next'] ?? '/')]);
     }
 
-    private function fallbackOptions(): never
+    /**
+     * What the page needs to set up the backup method, for a person who has none: called only right after their
+     * passkey was created or checked.
+     *
+     * @return array{fallback?: array{ceremony: string, qr: string, secret: string, minPassword: int}}
+     */
+    private function fallbackOffer(string $name): array
     {
-        $session = $this->requireSession();
-        if (time() - $session['created'] > self::FRESH_SESSION) {
-            Http::json(['error' => $this->i18n->t('For this, sign out and sign in again first.')], 403);
+        if (isset($this->users->find($name)['totp_secret'])) {
+            return [];
         }
         $totp = new Totp($this->config);
         $secret = $totp->newSecret();
-        $ceremony = $this->ceremonies->start('fallback', ['user' => $session['user'], 'secret' => $secret]);
-        Http::json([
+        $ceremony = $this->ceremonies->start('fallback', ['user' => $name, 'secret' => $secret]);
+        if ($ceremony === null) {
+            return [];
+        }
+        return ['fallback' => [
             'ceremony' => $ceremony,
-            'qr' => $totp->qrCode($session['user'] . '@' . $this->config->rpId(), $secret),
+            'qr' => $totp->qrCode($name . '@' . $this->config->rpId(), $secret),
             'secret' => $secret,
             'minPassword' => self::MIN_PASSWORD,
-        ]);
+        ]];
     }
 
     /** @param array<string, mixed> $body */
@@ -210,7 +226,9 @@ final class Api
         if ($this->ceremonies->take($body['ceremony'], 'fallback') === null) {
             $expired();  // used by another request meanwhile
         }
-        $this->users->setFallback($session['user'], password_hash($password, PASSWORD_DEFAULT), (string) $ceremony['secret']);
+        if (!$this->users->setFallback($session['user'], password_hash($password, PASSWORD_DEFAULT), (string) $ceremony['secret'])) {
+            $expired();  // a backup method exists already: never replaced from the web
+        }
         $this->users->useTotpSlice($session['user'], $slice);
         $this->log->write('fallback-set', $session['user'], $this->ip);
         Http::json(['ok' => true]);
@@ -248,7 +266,7 @@ final class Api
      */
     private function refuseIfBlocked(bool $guessable = false): void
     {
-        if ($this->limiter->blocked(RateLimiter::ipKey($this->ip)) || ($guessable && $this->limiter->blocked('all'))) {
+        if ($this->limiter->blocked($this->limiter->ipKey($this->ip)) || ($guessable && $this->limiter->blocked('all'))) {
             $this->log->write('blocked', '-', $this->ip);
             Http::json(['error' => $this->i18n->t('Too many attempts. Try again later.')], 429);
         }
@@ -256,8 +274,23 @@ final class Api
 
     private function failure(string $event, string $user = '-', ?string $userKey = null, bool $guessable = false): void
     {
-        $this->limiter->fail(...array_filter([RateLimiter::ipKey($this->ip), $guessable ? 'all' : null, $userKey]));
+        $this->limiter->fail(...array_filter([$this->limiter->ipKey($this->ip), $guessable ? 'all' : null, $userKey]));
         $this->log->write($event, $user, $this->ip);
+    }
+
+    /** Each sign-in step opened leaves a file for a few minutes: an address may open 30 in 5 minutes. */
+    private function countAsk(): void
+    {
+        $key = $this->limiter->ipKey($this->ip, 'ask');
+        if ($this->limiter->blocked($key)) {
+            $this->tooMany();
+        }
+        $this->limiter->fail($key);
+    }
+
+    private function tooMany(): never
+    {
+        Http::json(['error' => $this->i18n->t('Too many attempts. Try again later.')], 429);
     }
 
     /** A password hash nobody knows the password of, at today's cost, kept in the data directory. */

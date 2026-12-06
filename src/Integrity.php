@@ -16,14 +16,15 @@ final class Integrity
     {
     }
 
-    /** @return array{docroot: string, profile: string} */
+    /** @return array{docroot: string, profile: string, prepend: bool} */
     public function state(): array
     {
         $state = json_decode((string) @file_get_contents("{$this->config->dataDir}/install.json"), true);
         if (!is_array($state) || !is_string($state['docroot'] ?? null) || !is_dir($state['docroot'])) {
             throw new \RuntimeException("{$this->config->dataDir}/install.json missing or stale: run bin/gate install again");
         }
-        return ['docroot' => $state['docroot'], 'profile' => is_string($state['profile'] ?? null) ? $state['profile'] : 'generic'];
+        return ['docroot' => $state['docroot'], 'profile' => is_string($state['profile'] ?? null) ? $state['profile'] : 'generic',
+            'prepend' => ($state['prepend'] ?? false) === true];
     }
 
     /** 'ok', 'missing', 'not first' or 'changed'. */
@@ -61,7 +62,15 @@ final class Integrity
         }
 
         $state = $this->state();
+        if ($state['prepend']) {
+            // Another tool with a prepend of its own (a firewall plugin) replaces the line: PHP takes one only.
+            $lineOk = str_contains((string) @file_get_contents($state['docroot'] . '/.user.ini'), "auto_prepend_file = \"{$this->config->dataDir}/prepend.php\"");
+            $results[] = ['.user.ini loads the gate (lock 2)', $lineOk, $lineOk ? '' : 'run bin/gate install --prepend again'];
+        }
         if ($state['profile'] === 'wordpress') {
+            $loader = (string) @file_get_contents($state['docroot'] . '/wp-content/mu-plugins/backoffice-gate.php');
+            $loaderOk = str_contains($loader, '/profiles/wordpress/mu-plugin/backoffice-gate.php');
+            $results[] = ['must-use plugin in place (lock 3)', $loaderOk, $loaderOk ? '' : 'run bin/gate install --profile=wordpress again'];
             $wpConfig = self::wpConfigFile($state['docroot']);
             $content = $wpConfig !== null ? (string) file_get_contents($wpConfig) : '';
             $lineOk = preg_match('/\A<\?php\s*\n[^\n]*' . preg_quote(Installer::WP_CONFIG_MARK, '/') . '/', $content) === 1;

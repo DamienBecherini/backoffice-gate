@@ -32,6 +32,8 @@ return [
     'Save the backup method' => 'Enregistrer la méthode de secours',
     'Skip and continue' => 'Passer et continuer',
     'All set.' => 'C’est prêt.',
+    'To add a backup method, confirm with your passkey first.' => 'Pour ajouter une méthode de secours, confirmez d’abord avec votre clé d’accès.',
+    'Confirm with my passkey' => 'Confirmer avec ma clé d’accès',
     'You can set it up later from the sign-in page, while signed in.' => 'Vous pourrez la configurer plus tard depuis la page de connexion, une fois connecté.',
     'Set up a backup method (password and code)' => 'Ajouter une méthode de secours (mot de passe et code)',
 
@@ -59,7 +61,6 @@ return [
         => 'Cette étape a expiré. Supprimez l’entrée ajoutée dans votre application d’authentification, puis recommencez depuis la page de connexion.',
     'Wrong code. Check the time of your phone.' => 'Code incorrect. Vérifiez l’heure de votre téléphone.',
     'Sign in first.' => 'Connectez-vous d’abord.',
-    'For this, sign out and sign in again first.' => 'Pour cela, déconnectez-vous puis reconnectez-vous d’abord.',
 
     // WordPress must-use plugin
     '.htaccess block first (lock 1)' => 'Bloc .htaccess en tête (verrou 1)',

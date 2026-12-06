@@ -17,6 +17,8 @@ final class Cli
           user:remove <name>                        remove a person and end their sessions
           user:reset <name>                         lost device: remove all their passkeys and the backup method, end
                                                     their sessions, print a new enrollment link
+          fallback:remove <name>                    remove their backup method (password and code); they can set a new
+                                                    one from the sign-in page, with their passkey
           passkey:list <name>                       their passkeys, numbered
           passkey:remove <name> <number>            remove one passkey and end their sessions
           session:list
@@ -82,8 +84,8 @@ final class Cli
                     return 0;
                 case 'user:remove':
                     $name = self::argument($args);
+                    $found = $users->remove($name);   // first: a sign-in in between must not leave a session
                     $ended = $sessions->destroyUser($name);
-                    $found = $users->remove($name);
                     $log->write('user-removed', $name);
                     echo $found ? "Removed $name ($ended session(s) ended).\n" : "No such person: $name\n";
                     return $found ? 0 : 1;
@@ -100,6 +102,13 @@ final class Cli
                     $log->write('enrollment-link', $name);
                     self::printLink($config, $name, $token);
                     return 0;
+                case 'fallback:remove':
+                    $name = self::argument($args);
+                    $had = $users->removeFallback($name);
+                    $ended = $sessions->destroyUser($name);
+                    $log->write('fallback-removed', $name);
+                    echo $had ? "Backup method of $name removed, $ended session(s) ended.\n" : "$name has no backup method.\n";
+                    return $had ? 0 : 1;
                 case 'passkey:list':
                     $name = self::argument($args);
                     $user = $users->find($name) ?? throw new \InvalidArgumentException("no such person: $name");

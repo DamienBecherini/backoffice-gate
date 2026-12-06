@@ -67,6 +67,12 @@ final class Config
         return $this->https() ? '__Host-gate' : 'gate';
     }
 
+    /** Key for what is stored hashed but could be guessed back (IP addresses); written by the installer. */
+    public function secret(): string
+    {
+        return (string) ($this->values['secret'] ?? '');
+    }
+
     public function sessionsDir(): string
     {
         return $this->dataDir . '/sessions';

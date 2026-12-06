@@ -191,11 +191,55 @@ final class StoresTest extends TestCase
         self::assertTrue($users->useTotpSlice('alice', 101));
     }
 
+    public function testBackupMethodIsNeverReplaced(): void
+    {
+        $users = new Users($this->config);
+        $users->add('alice', 'Alice');
+        self::assertTrue($users->setFallback('alice', 'hash-1', 'SECRET1'));
+        self::assertFalse($users->setFallback('alice', 'hash-2', 'SECRET2'), 'a session must not be able to replace it');
+        self::assertSame('SECRET1', $users->find('alice')['totp_secret']);
+        $users->setPasswordHash('alice', 'hash-3');
+        self::assertSame('hash-3', $users->find('alice')['password_hash']);
+        self::assertTrue($users->removeFallback('alice'));
+        self::assertFalse($users->removeFallback('alice'));
+        self::assertArrayNotHasKey('password_hash', $users->find('alice'));
+        self::assertTrue($users->setFallback('alice', 'hash-2', 'SECRET2'));
+    }
+
+    public function testPasskeyLabelHasNoControlCharacters(): void
+    {
+        $users = new Users($this->config);
+        $users->add('alice', 'Alice');
+        $users->addPasskey('alice', Encoding::base64UrlEncode('cred'), 'PEM', 0, "\x1b]0;title\x07 lap\x1b[2Jtop\u{202e}\n");
+        self::assertSame(']0;title lap[2Jtop', $users->find('alice')['passkeys'][0]['label']);
+    }
+
+    public function testPendingCeremoniesHaveACeilingAndExpireByFileDate(): void
+    {
+        $ceremonies = new Ceremonies($this->config);
+        $id = $ceremonies->start('login', ['challenge' => 'x']);
+        self::assertIsString($id);
+        $file = $this->config->dataDir . "/ceremonies/$id";
+        self::assertGreaterThan(time() + 200, filemtime($file));
+        touch($file, time() - 1);
+        clearstatcache();
+        $ceremonies->start('login', ['challenge' => 'y']);
+        self::assertFileDoesNotExist($file);
+    }
+
     public function testRateLimiter(): void
     {
         $limiter = new RateLimiter($this->config);
-        $key = RateLimiter::ipKey('203.0.113.7');
+        $key = $limiter->ipKey('203.0.113.7');
         self::assertStringNotContainsString('203.0.113.7', $key);
+        self::assertNotSame($key, $limiter->ipKey('203.0.113.8'));
+        self::assertNotSame($key, $limiter->ipKey('203.0.113.7', 'ask'));
+        // An IPv6 subscriber has a whole /64: counted as one. IPv4 written as IPv6 stays one address.
+        self::assertSame($limiter->ipKey('2001:db8:1:2::1'), $limiter->ipKey('2001:db8:1:2:ffff::9'));
+        self::assertNotSame($limiter->ipKey('2001:db8:1:2::1'), $limiter->ipKey('2001:db8:1:3::1'));
+        self::assertNotSame($limiter->ipKey('::ffff:203.0.113.7'), $limiter->ipKey('::ffff:203.0.113.8'));
+        $other = new RateLimiter(Config::fromArray($this->config->dataDir, ['origin' => 'https://cms.example.com', 'secret' => 'another']));
+        self::assertNotSame($key, $other->ipKey('203.0.113.7'), 'keyed: the address cannot be found back by trying them all');
         for ($i = 0; $i < RateLimiter::LIMITS['user'][0]; $i++) {
             self::assertFalse($limiter->blocked('user:alice'));
             $limiter->fail('user:alice', $key);

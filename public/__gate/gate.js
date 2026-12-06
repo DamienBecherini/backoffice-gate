@@ -34,7 +34,7 @@ const webAuthnError = (error) => error.name === 'NotAllowedError'
   ? t('Cancelled, or no passkey for this site on this device.')
   : error.message;
 
-async function passkeyLogin(next, token = '') {
+async function passkeyLogin(next, token = '', fallback = false) {
   const { ceremony, options } = await api('login-options');
   const publicKey = options.publicKey;
   publicKey.challenge = toBuffer(publicKey.challenge);
@@ -42,7 +42,7 @@ async function passkeyLogin(next, token = '') {
   const credential = await navigator.credentials.get({ publicKey });
   const r = credential.response;
   return api('login-finish', {
-    ceremony, next, token,
+    ceremony, next, token, fallback,
     id: toText(credential.rawId),
     clientDataJSON: toText(r.clientDataJSON),
     authenticatorData: toText(r.authenticatorData),
@@ -92,33 +92,40 @@ function onEnrollPage() {
   if (token) history.replaceState(null, '', window.location.pathname);
   const show = (id) => document.querySelectorAll('section').forEach((s) => { s.hidden = s.id !== id; });
   let ceremony = '';
-  const toFallback = async () => {
-    const setup = await api('fallback-options');
-    ceremony = setup.ceremony;
-    document.getElementById('qr').src = setup.qr;
-    document.getElementById('secret').textContent = setup.secret;
-    document.getElementById('min-password').textContent = setup.minPassword;
+  // The server hands over the backup step only right after a passkey was created or checked, and only to someone who
+  // has no backup method yet.
+  const afterPasskey = (answer) => {
     message('', false);
+    if (!answer.fallback) { show('step-done'); return; }
+    ceremony = answer.fallback.ceremony;
+    document.getElementById('qr').src = answer.fallback.qr;
+    document.getElementById('secret').textContent = answer.fallback.secret;
+    document.getElementById('min-password').textContent = answer.fallback.minPassword;
     show('step-fallback');
   };
   if (window.location.hash === '#backup') {
     document.getElementById('passkey-done').hidden = true;
-    toFallback().catch((e) => message(e.message));
+    show('step-confirm');
   }
+  document.getElementById('passkey-confirm').addEventListener('click', () => {
+    message(t('Waiting for your passkey…'), false);
+    passkeyLogin('/', '', true).then(afterPasskey, (e) => message(webAuthnError(e)));
+  });
 
   document.getElementById('passkey-create').addEventListener('click', async () => {
     if (!token) { message(t('This link is incomplete. Open the full link you received.')); return; }
     message(t('Follow the instructions of your device…'), false);
     try {
+      let answer;
       try {
-        await passkeyCreate(token, document.getElementById('label').value);
+        answer = await passkeyCreate(token, document.getElementById('label').value);
       } catch (e) {
         // InvalidStateError: this device already holds a passkey for this person (excludeCredentials). Sign in with it.
         if (e.name !== 'InvalidStateError') throw e;
         message(t('This device already has a passkey for this account: confirm with it to continue.'), false);
-        await passkeyLogin('/', token);
+        answer = await passkeyLogin('/', token, true);
       }
-      await toFallback();
+      afterPasskey(answer);
     } catch (e) {
       message(webAuthnError(e));
     }

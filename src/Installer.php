@@ -46,6 +46,7 @@ final class Installer
             $config = [
                 'site_name' => $options['site_name'] ?? (string) parse_url($origin, PHP_URL_HOST),
                 'origin' => $origin,
+                'secret' => bin2hex(random_bytes(32)),
                 'lang' => $lang ?? 'en',
                 'profile' => $options['profile'] ?? 'generic',
                 'protect' => $profile['protect'],
@@ -53,18 +54,22 @@ final class Installer
             ];
             $this->writeConfig($configFile, $config);
             $this->notes[] = "settings: $configFile";
-        } elseif ($lang !== null) {
-            $config = require $configFile;
-            $this->writeConfig($configFile, ['lang' => $lang] + (is_array($config) ? $config : []));
-            $this->notes[] = "settings kept, language set to $lang: $configFile";
         } else {
-            $this->notes[] = "settings kept: $configFile";
+            $config = require $configFile;
+            $config = is_array($config) ? $config : [];
+            $changes = ($lang !== null ? ['lang' => $lang] : []) + (isset($config['secret']) ? [] : ['secret' => bin2hex(random_bytes(32))]);
+            if ($changes !== []) {
+                $this->writeConfig($configFile, $changes + $config);
+            }
+            $this->notes[] = 'settings kept' . ($lang !== null ? ", language set to $lang" : '') . ": $configFile";
         }
         $config = Config::load($data);
 
         $this->writeFile("$data/prepend.php", $this->prependStub($data), 0644);
         $this->copyPages($docroot, $data);
-        $this->writeFile("$data/install.json", json_encode(['docroot' => $docroot, 'profile' => $options['profile'] ?? 'generic'], JSON_UNESCAPED_SLASHES) . "\n", 0600);
+        $prepend = !empty($options['prepend']) || str_contains((string) @file_get_contents("$docroot/.user.ini"), "\"$data/prepend.php\"");
+        $this->writeFile("$data/install.json", json_encode(['docroot' => $docroot, 'profile' => $options['profile'] ?? 'generic',
+            'prepend' => $prepend], JSON_UNESCAPED_SLASHES) . "\n", 0600);
         self::writeHtaccess($docroot, $config);
         $this->notes[] = ".htaccess: lock 1, first in $docroot/.htaccess";
         if (($options['profile'] ?? 'generic') === 'wordpress') {
@@ -283,11 +288,16 @@ final class Installer
             if ($status !== 0) {
                 throw new \RuntimeException("wp-config.php would not be valid PHP after the change; left as it was:\n" . implode("\n", $output));
             }
+            // Written beside it then renamed: an interrupted write must not leave half a wp-config.php.
             $mode = fileperms($wpConfig) & 0777;
-            if (file_put_contents($wpConfig, $updated) === false) {
+            $beside = "$wpConfig.gate-tmp";
+            $umask = umask(0077);
+            $written = file_put_contents($beside, $updated) !== false && chmod($beside, $mode) && rename($beside, $wpConfig);
+            umask($umask);
+            if (!$written) {
+                @unlink($beside);
                 throw new \RuntimeException("cannot write $wpConfig");
             }
-            chmod($wpConfig, $mode);
         }
         $this->notes[] = "wp-config.php: lock 2 line first, WP_CACHE false, DISABLE_WP_CRON true ($wpConfig; original copy in $data)";
 

@@ -13,7 +13,7 @@ final class Ceremonies
 {
     private const LIFETIME = 300;
     private const LIFETIMES = ['fallback' => 1800];
-    private const LONGEST = 1800;
+    private const MAX_PENDING = 5000;
 
     private readonly string $dir;
 
@@ -22,14 +22,21 @@ final class Ceremonies
         $this->dir = $config->dataDir . '/ceremonies';
     }
 
-    /** @param array<string, mixed> $data */
-    public function start(string $type, array $data): string
+    /**
+     * @param array<string, mixed> $data
+     * @return ?string null when too many steps are pending (someone is flooding): the caller answers « later »
+     */
+    public function start(string $type, array $data): ?string
     {
-        $this->cleanup();
+        if ($this->cleanup() >= self::MAX_PENDING) {
+            return null;
+        }
         $id = bin2hex(random_bytes(16));
         $file = "{$this->dir}/$id";
-        file_put_contents($file, json_encode(['type' => $type, 'expires' => time() + (self::LIFETIMES[$type] ?? self::LIFETIME)] + $data), LOCK_EX);
+        $expires = time() + (self::LIFETIMES[$type] ?? self::LIFETIME);
+        file_put_contents($file, json_encode(['type' => $type, 'expires' => $expires] + $data), LOCK_EX);
         chmod($file, 0600);
+        touch($file, $expires);   // the file's date is its expiry: cleanup() need not read it
         return $id;
     }
 
@@ -68,12 +75,18 @@ final class Ceremonies
         return $data;
     }
 
-    private function cleanup(): void
+    /** Deletes what has expired; returns how many steps are still pending. */
+    private function cleanup(): int
     {
+        $now = time();
+        $pending = 0;
         foreach (glob("{$this->dir}/*") ?: [] as $file) {
-            if (filemtime($file) < time() - self::LONGEST) {
+            if (filemtime($file) < $now) {
                 @unlink($file);
+            } else {
+                $pending++;
             }
         }
+        return $pending;
     }
 }

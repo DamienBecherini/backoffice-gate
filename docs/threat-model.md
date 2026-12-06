@@ -1,8 +1,9 @@
 # Threat model
 
 Work in progress: this describes the design as built and tested on the benches and on one host (o2switch). It has not
-been reviewed by anyone but its author yet; an internal security pass (December 2026) found and fixed four ways around
-it, listed at the end.
+been reviewed by anyone but its author yet; an internal security pass (December 2026) found and fixed five ways around
+it, listed at the end. Part of that pass was a review by a second AI model working from the code alone: not a
+substitute for a review by a person.
 
 ## What the gate is for
 
@@ -35,8 +36,8 @@ and agents you enrolled.
 | A copy of the data directory (a backup, a leaked archive) | Session and token files are named after a SHA-1: a copy holds no usable cookie or token. Passkeys are stored as public keys | `users.json` holds TOTP secrets in clear and password hashes: with a copy, an attacker still has to crack the password (bcrypt) to use the fallback. Encrypting TOTP secrets is an open question (`architecture.md`) |
 | Phishing | Passkeys are bound to the site's domain: a look-alike site cannot use them, and the gate accepts its exact origin only, not its subdomains | The fallback (password + TOTP) can be relayed in real time by a phishing proxy. It is optional; a site can keep passkeys only |
 | Brute force on the gate's fallback | 5 failures per name and 10 per address per 15 minutes (then every method is refused from that address), 100 in all per hour; a TOTP code can be used once; the same answers, counts and time for a name that does not exist | A slow, distributed attempt stays possible against a weak password: 12 characters at least are required. Someone who knows a name can keep its fallback blocked (5 failures per 15 minutes), and with a hundred failures an hour everyone's: passkeys keep working |
-| Interception of an enrollment link | Single use, valid 72 h, stored as a SHA-256 hash, carried in the URL fragment (never sent to the server, so never in access logs) | Whoever opens a leaked link first enrolls: send links through a private channel; `user:list` shows pending enrollments, `user:remove` ends one |
-| A stolen session cookie | `__Host-` prefix (no subdomain can set or overwrite it), `HttpOnly`, `Secure`, `SameSite=Lax`; sessions end after 12 h; `session:end` ends them at once | Malware on the person's device, or a cross-site scripting flaw in the application, can act with the session while it lasts. It cannot add a backup method of its own unless the sign-in is less than 30 minutes old |
+| Interception of an enrollment link | Single use, valid 72 h, stored as a SHA-256 hash, carried in the URL fragment (never sent to the server, so never in access logs) | Whoever opens a leaked link first enrolls: send links through a private channel; `user:list` shows pending enrollments, `user:link` replaces a link (the old one stops working) |
+| A stolen session cookie | `__Host-` prefix (no subdomain can set or overwrite it), `HttpOnly`, `Secure`, `SameSite=Lax`; sessions end after 12 h; `session:end` ends them at once | Malware on the person's device, or a cross-site scripting flaw in the application, can act with the session while it lasts. It cannot give itself a backup method: that takes the passkey again, and an existing one is never replaced from the web |
 | A leaked agent token | Limited to its paths and methods, revocable at once (`token:revoke`), optional expiry; it only opens the gate: the application still asks for its own credentials (WordPress application passwords) | Until revoked, it opens what its scope allows. The application may log the `X-Gate-Token` header (open question) |
 | A token used outside its scope through the application | A request that asks to be treated as another method is refused with a token (`X-HTTP-Method-Override` and its variants by Apache; the `_method` parameter by the locks in PHP). WordPress: the route named in `rest_route` must be in the token's paths (must-use plugin) | With lock 1 alone, Apache cannot see a `_method` parameter. Behind a front controller a path limits which address is asked, not what the application does with its other parameters: give tokens narrow paths and keep the application's own permissions tight |
 | Cross-site requests to the gate's API | POST and JSON only, `Origin` must be the site's origin | — |
@@ -68,6 +69,14 @@ and agents you enrolled.
   gate's pages only, never inside the protected application.
 - A parse error in the WordPress must-use plugin, or in the line it adds to `wp-config.php`, stops WordPress with an
   error: the site fails closed, not open.
+- A token whose paths include an address served by a front controller runs the application with the caller's other
+  parameters: the scope limits the address and the method, the application's own permissions do the rest.
+- With lock 1 alone (no lock in PHP), a `_method` parameter is not seen.
+- Someone who knows a name can keep its fallback blocked, and with a hundred failures an hour everyone's. Passkeys keep
+  working. Ten failures from one address stop every method from that address for 15 minutes: behind a shared address
+  (office, proxy) that is everyone there.
+- Not tested: LiteSpeed, and a server whose `AllowOverride` leaves out part of what the block uses. `bin/gate doctor`
+  shows it.
 
 ## Found by the internal security pass (December 2026), fixed
 
@@ -79,7 +88,13 @@ and agents you enrolled.
 - **A token reached routes outside its paths in WordPress** (`/wp-json/mcp/x?rest_route=/wp/v2/users`), and methods it
   did not have (`_method=DELETE`, `X-HTTP-Method-Override`).
 - **Anyone could keep everybody out**: a hundred failed attempts an hour stopped passkey sign-in for all addresses.
-- Smaller: names of accounts could be told apart (per-person limit, cost of the password check); a session of any age
-  could set a new backup method; two requests at the same moment could both use an enrollment link.
+- **A session was enough to set or replace the backup method**: a stolen cookie, or a script injected into the
+  application, could give itself a password and a code that outlasted the session, sign-out and `session:end`. The step
+  now comes only with the answer to a passkey just created or checked, and never replaces a method.
+- Smaller: names of accounts could be told apart (per-person limit, cost of the password check); two requests at the
+  same moment could both use an enrollment link; passkeys were accepted from subdomains of the site; sign-in steps could
+  be opened without limit (one file each); the device name chosen at enrollment reached the administrator's terminal
+  with its control characters; addresses in the log were plain hashes, which can be tried one by one; `user:remove`
+  ended sessions before removing the person.
 
 Reporting a vulnerability: [`SECURITY.md`](../SECURITY.md).

@@ -64,7 +64,7 @@ the core never contains code for a given application.
 
 ```php
 return [
-    'protect' => ['/*'],                 // or ['/admin*', '/panel*']: protection by path, not by directory
+    'protect' => ['/*'],                 // narrower paths only for real directories: see below
     'public'  => ['/.well-known/*'],
     'tokens'  => [
         'client-ai' => ['paths' => ['/wp-json/*'], 'methods' => ['GET', 'POST']],
@@ -156,11 +156,14 @@ configuration, so a VPS).
 ## Tooling
 
 - `install --profile <name>`: writes the configuration, the `.htaccess` block between markers, `.user.ini` with
-  `--prepend`. People: `user:add`, `user:link`, `user:list`, `user:remove`. Sessions: `session:list`, `session:end`.
+  `--prepend`. People: `user:add`, `user:link`, `user:list`, `user:remove`, `user:reset`, `passkey:list`,
+  `passkey:remove`, `fallback:remove`. Sessions: `session:list`, `session:end`.
   Tokens: `token:add`, `token:list`, `token:revoke`. Cron: `cleanup` (expired sessions and tokens).
 - `cron`, every 5 minutes from the host's cron: deletes expired sessions and tokens; checks that the `.htaccess` block is
-  present, first and identical to what the settings and tokens give, and restores it otherwise; WordPress profile: reports
-  a missing `wp-config.php` line or `WP_CACHE` turned on, sets `advanced-cache.php` aside. Prints only what it fixed or
+  present, first and identical to what the settings and tokens give, and restores it otherwise; reports a `.user.ini`
+  that no longer loads the gate (installed with `--prepend`: another tool's prepend replaces it); WordPress profile:
+  reports a missing `wp-config.php` line, a missing must-use plugin or `WP_CACHE` turned on, sets `advanced-cache.php`
+  aside. Prints only what it fixed or
   found (cPanel mails a cron job's output), exit code 1 when something is still wrong.
 - `doctor [--via=<url>]`: checks the site on its host with real HTTP requests from the host: PHP version and extensions,
   HTTPS, the same checks as `cron` (without repairing), then temporary probes (a static file, a PHP file, a file under
@@ -186,20 +189,26 @@ lacks them: o2switch has no sodium and passkeys work).
 - **Fallback, optional, offered right after enrollment**: password (12 characters at least, `password_hash`) plus a TOTP
   code. A code's time slice can be used once (replay refused).
 - **One-time ceremonies**: every WebAuthn challenge and every TOTP secret being set up is a file in
-  `<data>/ceremonies/`, typed, used once, valid 5 minutes.
+  `<data>/ceremonies/`, typed, used once, valid 5 minutes (30 for the backup method, which takes an app and a
+  password to set up). An address may open 30 steps in 5 minutes, and 5,000 may be pending in all: beyond that the
+  answer is « later », so nobody can fill the account's disk with them.
 - **API** (`/__gate/api.php`): POST only, JSON only, `Origin` must be the configured origin (a cross-site form cannot
   send JSON without a CORS preflight, never granted). Generic error messages; a missing account costs the same
   `password_verify` time as a wrong password (a hash at today's cost, kept in `<data>/dummy.hash`).
-- **Rate limits** (`<data>/ratelimit.json`, IP addresses hashed): 5 failures per name per 15 minutes (counted the same
+- **Rate limits** (`<data>/ratelimit.json`; addresses as a hash keyed with a secret of the settings, an IPv6 address
+  counted as its /64): 5 failures per name per 15 minutes (counted the same
   whether the account exists or not), 10 per address per 15 minutes (every method then refused from that address,
   passkeys included), 100 overall per hour for password and code only: passkeys cannot be guessed, and a limit over all
   addresses on them would let anyone keep everybody out.
 - **Passkeys**: the origin in the browser's answer must be the gate's exact origin (the library alone would accept its
   subdomains, as WebAuthn allows).
-- **Backup method**: setting it up, or replacing it, asks for a sign-in less than 30 minutes old, so a stolen session
-  cannot be turned into a lasting access.
+- **Backup method**: the step that sets it up is handed over only in the answer to a passkey just created or just
+  checked, and only to a person who has none; it is never replaced from the web (`fallback:remove`, then the person sets
+  a new one with their passkey). A stolen session, or a script injected into the application, cannot give itself a
+  password and a code that would outlast the session.
 - **Pages**: strict Content-Security-Policy (scripts and styles from the gate only), no framing, no referrer, no cache.
-- **Log**: `<data>/gate.log`, one line per event (sign-in, failure, enrollment, sign-out), IP addresses hashed.
+- **Log**: `<data>/gate.log`, one line per event (sign-in, failure, enrollment, sign-out), addresses as a keyed hash;
+  past 1 MiB it becomes `gate.log.1` and a new one starts.
 - **Locks 2 and 3 load no library**: `src/autoload-core.php` registers the gate's own classes only, so the gate never
   imposes its versions of the libraries above on the application (a WordPress plugin may ship other versions).
   They let command-line PHP through (WP-CLI, cron): whoever runs it already has the account.
@@ -227,6 +236,10 @@ Outside the web root, mode `0711`:
   (safe, but agents must use `/wp-json/`).
 - TOTP secrets are stored in clear in `users.json` (needed to check codes): a copy of the data directory gives them away,
   though the password hash is still needed. Encrypt them with a key kept elsewhere (`config.php`)?
-- Behaviour behind LiteSpeed (`.user.ini` and `RewriteCond -f` support).
+- Behaviour behind LiteSpeed (`.user.ini`, `RewriteCond -f` and `<If>` sections in `.htaccess`): not tested.
+  `bin/gate doctor` tells, with its directory that switches rewriting off.
+- Protecting some paths only (`'protect' => ['/admin*']`) is safe for real directories. Behind a front controller the
+  same code answers at other addresses (`/index.php/admin`, `?r=admin`, `?rest_route=`): protect `/*` there.
+- A public endpoint in PHP (payment webhook, tracking) needs the script's file name checked, not the address.
 - Out of scope for this repository: static export of WordPress, publish trigger, MCP. Those belong to the project that
   uses the gate.

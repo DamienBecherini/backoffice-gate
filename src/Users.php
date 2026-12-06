@@ -121,7 +121,8 @@ final class Users
                 'id' => $credentialId,
                 'public_key' => $publicKeyPem,
                 'counter' => $counter,
-                'label' => mb_substr($label, 0, 60),
+                // Chosen by the person, shown in the administrator's terminal: no control or invisible characters.
+                'label' => mb_substr(trim((string) preg_replace('/\p{C}+/u', '', $label)), 0, 60),
                 'created' => time(),
                 'last_used' => null,
             ];
@@ -163,15 +164,23 @@ final class Users
         });
     }
 
-    public function setFallback(string $name, string $passwordHash, string $totpSecret): void
+    /**
+     * Sets the backup method, only when the person has none: it is never replaced from the web (a stolen session must
+     * not become a lasting access). False when one exists; `fallback:remove` or `user:reset` clears it.
+     */
+    public function setFallback(string $name, string $passwordHash, string $totpSecret): bool
     {
-        $this->store->update(function (array &$data) use ($name, $passwordHash, $totpSecret): void {
+        return $this->store->update(function (array &$data) use ($name, $passwordHash, $totpSecret): bool {
             if (!isset($data['users'][$name])) {
                 throw new \InvalidArgumentException("no such person: $name");
+            }
+            if (isset($data['users'][$name]['totp_secret'])) {
+                return false;
             }
             $data['users'][$name]['password_hash'] = $passwordHash;
             $data['users'][$name]['totp_secret'] = $totpSecret;
             $data['users'][$name]['totp_last_slice'] = 0;
+            return true;
         });
     }
 
@@ -198,6 +207,26 @@ final class Users
             $data['users'][$name]['passkeys'] = [];
             unset($data['users'][$name]['password_hash'], $data['users'][$name]['totp_secret'], $data['users'][$name]['totp_last_slice']);
             return true;
+        });
+    }
+
+    /** False when the person had no backup method (or does not exist). */
+    public function removeFallback(string $name): bool
+    {
+        return $this->store->update(function (array &$data) use ($name): bool {
+            $had = isset($data['users'][$name]['totp_secret']);
+            unset($data['users'][$name]['password_hash'], $data['users'][$name]['totp_secret'], $data['users'][$name]['totp_last_slice']);
+            return $had;
+        });
+    }
+
+    /** A password hash made again at today's cost, after a successful sign-in. */
+    public function setPasswordHash(string $name, string $passwordHash): void
+    {
+        $this->store->update(function (array &$data) use ($name, $passwordHash): void {
+            if (isset($data['users'][$name]['password_hash'])) {
+                $data['users'][$name]['password_hash'] = $passwordHash;
+            }
         });
     }
 

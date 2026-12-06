@@ -68,6 +68,10 @@ final class Pages
                 <label>{$this->t('Name of this device (optional)')} <input id="label" maxlength="60" placeholder="{$this->t('e.g. work laptop')}"></label>
                 <p><button type="button" id="passkey-create">{$this->t('Create my passkey')}</button></p>
             </section>
+            <section id="step-confirm" hidden>
+                <p>{$this->t('To add a backup method, confirm with your passkey first.')}</p>
+                <p><button type="button" id="passkey-confirm">{$this->t('Confirm with my passkey')}</button></p>
+            </section>
             <section id="step-fallback" hidden>
                 <p id="passkey-done"><strong>{$this->t('Passkey created, you are signed in.')}</strong></p>
                 <p>{$this->t('Recommended: a backup method, if you ever lose this device. Scan this code with an authenticator app, then choose a password.')}</p>

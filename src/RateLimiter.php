@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace BackofficeGate;
 
 /**
- * Failed attempts counted over a sliding window, in <data>/ratelimit.json. Keys: `ip:<hash>`, `user:<name>`, `all`.
- * IP addresses are stored hashed.
+ * Attempts counted over a sliding window, in <data>/ratelimit.json. Keys: `ip:<hash>` (failures of an address),
+ * `user:<name>`, `all` (failures on password and code), `ask:<hash>` (sign-in steps an address opened).
+ * Addresses are stored as a keyed hash (the settings' secret): they cannot be found back by trying them all. An IPv6
+ * address counts as its /64, which is what one subscriber gets.
  */
 final class RateLimiter
 {
@@ -15,18 +17,31 @@ final class RateLimiter
         'ip' => [10, 900],
         'user' => [5, 900],
         'all' => [100, 3600],
+        'ask' => [30, 300],
     ];
 
     private readonly JsonStore $store;
+    private readonly string $secret;
 
     public function __construct(Config $config)
     {
         $this->store = new JsonStore($config->dataDir . '/ratelimit.json');
+        $this->secret = $config->secret();
     }
 
-    public static function ipKey(string $ip): string
+    public function ipKey(string $ip, string $kind = 'ip'): string
     {
-        return 'ip:' . substr(hash('sha256', $ip), 0, 32);
+        return $kind . ':' . substr(hash_hmac('sha256', self::network($ip), $this->secret), 0, 32);
+    }
+
+    /** The address, or for IPv6 its /64 (IPv4 written as IPv6 stays one address). */
+    public static function network(string $ip): string
+    {
+        $packed = @inet_pton($ip);
+        if ($packed === false || strlen($packed) !== 16 || str_starts_with($packed, str_repeat("\0", 10) . "\xff\xff")) {
+            return $ip;
+        }
+        return bin2hex(substr($packed, 0, 8)) . '/64';
     }
 
     public function blocked(string $key): bool
