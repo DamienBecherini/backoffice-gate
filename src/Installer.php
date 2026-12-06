@@ -56,7 +56,9 @@ final class Installer
 
         $this->writeFile("$data/prepend.php", $this->prependStub($data), 0644);
         $this->copyPages($docroot, $data);
-        $this->writeHtaccess($docroot, $config);
+        $this->writeFile("$data/install.json", json_encode(['docroot' => $docroot], JSON_UNESCAPED_SLASHES) . "\n", 0600);
+        self::writeHtaccess($docroot, $config);
+        $this->notes[] = ".htaccess: lock 1, first in $docroot/.htaccess";
         if (!empty($options['prepend'])) {
             $this->writeFile("$docroot/.user.ini", "; backoffice-gate: lock 2 (bin/gate install --prepend)\nauto_prepend_file = \"$data/prepend.php\"\n", 0644);
             $this->notes[] = ".user.ini: lock 2 (auto_prepend_file) — check with a request that the host honours it";
@@ -65,24 +67,45 @@ final class Installer
     }
 
     /** The lock 1 block for a configuration (also used by tests and by the integrity check). */
-    public static function htaccessBlock(Config $config): string
+    public static function htaccessBlock(Config $config, array $tokens = []): string
     {
-        $cookie = preg_quote($config->cookieName());
+        if (preg_match('#\A/[A-Za-z0-9._~/-]+\z#', $config->dataDir) !== 1) {
+            throw new \InvalidArgumentException('data directory: an absolute path of letters, digits, . _ ~ / - only (it goes into Apache rules)');
+        }
+        $cookie = preg_quote($config->cookieName(), '/');
         $sessions = $config->sessionsDir();
         $protect = self::regex((array) $config->get('protect'));
         $public = self::regex((array) $config->get('public'));
+        $tokenRules = [];
+        foreach ($tokens as $token) {
+            $key = (string) $token['key'];
+            if (preg_match('/\A[a-f0-9]{40}\z/', $key) !== 1 || !Users::isValidName($token['name'])
+                || array_diff($token['methods'], Tokens::METHODS) !== []) {
+                throw new \InvalidArgumentException('malformed token file: ' . $key);
+            }
+            array_push($tokenRules,
+                "# Token \"{$token['name']}\" (bin/gate token:add): " . implode(',', $token['methods']) . ' on ' . implode(' ', $token['paths']),
+                "RewriteCond expr \"req('" . Tokens::HEADER . "') =~ /^bgt_[A-Za-z0-9_-]{43}\$/ && sha1(req('" . Tokens::HEADER . "')) == '$key' && -f '{$config->tokensDir()}/$key'\"",
+                'RewriteCond %{REQUEST_METHOD} ^(?:' . implode('|', $token['methods']) . ')$',
+                'RewriteCond %{REQUEST_URI} ^' . self::regex($token['paths']) . '$',
+                'RewriteRule ^ - [E=GATE_OK:1]',
+            );
+        }
         return implode("\n", [
             self::BEGIN,
-            '# Written by bin/gate install, rewritten on every install: do not edit. Must stay first in this file.',
+            '# Written by bin/gate install and by the token:* commands: do not edit. Must stay first in this file.',
             '<Files ".user.ini">',
             '    Require all denied',
             '</Files>',
             '<IfModule mod_rewrite.c>',
             'RewriteEngine On',
-            '# Valid session: the cookie names an existing session file. Sets GATE_OK and lets the rules below run.',
-            "RewriteCond %{HTTP_COOKIE} (?:^|;\\s*)$cookie=([a-f0-9]{64})(?:;|$)",
-            "RewriteCond \"$sessions/%1\" -f",
+            '# Valid session: a file named after the SHA-1 of the cookie exists. Sets GATE_OK and lets the rules below run.',
+            "RewriteCond expr \"%{HTTP_COOKIE} =~ /(?:^|;\\s*)$cookie=([a-f0-9]{64})(?:;|\$)/ && -f '$sessions/' . sha1(\$1)\"",
             'RewriteRule ^ - [E=GATE_OK:1]',
+            '# A request already let through and sent on internally by the application (front controller: index.php).',
+            'RewriteCond %{ENV:REDIRECT_GATE_OK} =1',
+            'RewriteRule ^ - [E=GATE_OK:1]',
+            ...$tokenRules,
             '# No session: protected paths go to the sign-in page.',
             'RewriteCond %{ENV:GATE_OK} !=1',
             'RewriteCond %{REQUEST_URI} !^/__gate/',
@@ -115,9 +138,7 @@ final class Installer
     private static function regex(array $patterns): string
     {
         foreach ($patterns as $pattern) {
-            if (!is_string($pattern) || preg_match('#\A/[A-Za-z0-9._~/*-]*\z#', $pattern) !== 1) {
-                throw new \InvalidArgumentException("path pattern not allowed: " . var_export($pattern, true));
-            }
+            Paths::assertPattern($pattern);
         }
         $parts = array_map(fn ($p) => str_replace('\*', '.*', preg_quote($p)), $patterns);
         return $parts === [] ? '(?!)' : '(?:' . implode('|', $parts) . ')';
@@ -142,7 +163,7 @@ final class Installer
             throw new \InvalidArgumentException('the data directory must be outside the document root');
         }
         chmod($data, 0711);
-        foreach (['sessions' => 0711, 'ceremonies' => 0700] as $dir => $mode) {
+        foreach (['sessions' => 0711, 'tokens' => 0711, 'ceremonies' => 0700] as $dir => $mode) {
             if (!is_dir("$data/$dir")) {
                 mkdir("$data/$dir", $mode);
             }
@@ -188,12 +209,26 @@ final class Installer
         $this->notes[] = "sign-in pages: $target/";
     }
 
-    private function writeHtaccess(string $docroot, Config $config): void
+    /** Rewrites the lock 1 block of an installed site (after a token change), from <data>/install.json. */
+    public static function refreshHtaccess(Config $config): void
+    {
+        $state = json_decode((string) @file_get_contents("{$config->dataDir}/install.json"), true);
+        $docroot = is_array($state) && is_string($state['docroot'] ?? null) ? $state['docroot'] : null;
+        if ($docroot === null || !is_dir($docroot)) {
+            throw new \RuntimeException("{$config->dataDir}/install.json missing or stale: run bin/gate install again");
+        }
+        self::writeHtaccess($docroot, $config);
+    }
+
+    private static function writeHtaccess(string $docroot, Config $config): void
     {
         $file = "$docroot/.htaccess";
         $current = is_file($file) ? (string) file_get_contents($file) : '';
-        $this->writeFile($file, self::withBlock($current, self::htaccessBlock($config)), 0644);
-        $this->notes[] = ".htaccess: lock 1, first in $file";
+        $content = self::withBlock($current, self::htaccessBlock($config, (new Tokens($config))->all()));
+        $tmp = "$file.gate-tmp";
+        if (file_put_contents($tmp, $content) === false || !chmod($tmp, 0644) || !rename($tmp, $file)) {
+            throw new \RuntimeException("cannot write $file");
+        }
     }
 
     private function writeFile(string $file, string $content, int $mode): void

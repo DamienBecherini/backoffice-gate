@@ -1,7 +1,8 @@
 # Test bench
 
 Apache 2.4 + PHP-FPM 8.3 in Docker (like a cPanel host: `.htaccess` allowed, `.user.ini` honoured), a fake back office
-(`site/`: home page, a "plugin" file, a static file, a database backup left in the web root, `/.well-known/`), and an
+(`site/`: home page, a "plugin" file, a static file, a database backup left in the web root, `/.well-known/`, and a
+front controller rule sending `/api/…` to `index.php` like WordPress permalinks), and an
 end-to-end test with a real browser and a virtual passkey (Playwright, Chromium's WebAuthn virtual authenticator).
 
 ## Run
@@ -31,9 +32,12 @@ docker run --rm -u 1000:1000 -v /mnt/d/Webdev/backoffice-gate:/app -w /app php:8
    session id and a path in the cookie refused; API calls from another origin or as a form refused.
 2. Enrollment from the one-time link: token removed from the address bar, passkey created, session opened, fallback
    (password + TOTP) set up, link refused the second time.
-3. Signed in: everything open. Sign out: the old session id is refused by Apache.
+3. Signed in: everything open, front controller included; responses carry `Cache-Control: private, no-cache`. Sign out: the old session id is refused by Apache.
 4. Passkey sign-in from a protected page, back to that page.
 5. Fallback sign-in: a code already used is refused (replay), the next one works.
 6. Lock 2 alone (lock 1 block removed): PHP still refused, static files open (expected), then the block is restored.
 7. Command line: sessions listed and ended (Apache refuses at once), people listed.
-8. Rate limits: 5 failures for a person, then 429; 10 failures from an address, then 429 for every method.
+8. Tokens: stored nowhere in clear; allowed in scope through the front controller; other methods, other paths, a wrong
+   token and a token sent as a cookie refused; same with lock 2 alone; revoked and expired tokens refused (the cron
+   deletes the file).
+9. Rate limits: 5 failures for a person, then 429; 10 failures from an address, then 429 for every method.

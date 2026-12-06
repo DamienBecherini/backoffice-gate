@@ -70,4 +70,9 @@ final class Config
     {
         return $this->dataDir . '/sessions';
     }
+
+    public function tokensDir(): string
+    {
+        return $this->dataDir . '/tokens';
+    }
 }

@@ -13,6 +13,18 @@ final class Paths
     /** The gate's own pages and assets: always reachable, or nobody could sign in. */
     public const GATE_PREFIX = '/__gate/';
 
+    /**
+     * Patterns end up in Apache rules (lock 1): only characters that cannot change the rule's syntax. A path starting
+     * with `/`, then letters, digits, `.`, `_`, `~`, `/`, `-` and `*`.
+     */
+    public static function assertPattern(mixed $pattern): string
+    {
+        if (!is_string($pattern) || preg_match('#\A/[A-Za-z0-9._~/*-]*\z#', $pattern) !== 1) {
+            throw new \InvalidArgumentException('path pattern not allowed: ' . var_export($pattern, true));
+        }
+        return $pattern;
+    }
+
     public static function matches(string $pattern, string $path): bool
     {
         $regex = '#\A' . str_replace('\*', '.*', preg_quote($pattern, '#')) . '\z#s';

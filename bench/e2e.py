@@ -165,6 +165,7 @@ def browser_flows(enroll_path):
         cookie = {"Cookie": "gate=" + session_cookie(context)}
         check("home", (200, "app-index\n"), (lambda r: (r[0], r[2]))(request("GET", "/", cookie)))
         check("PHP file called directly", 200, request("GET", "/plugin/direct.php", cookie)[0])
+        check("through the front controller", 200, request("GET", "/api/posts", cookie)[0])
         check("static file", 200, request("GET", "/assets/style.css", cookie)[0])
         check("static file not kept by the browser", "private, no-cache", cache_control("/assets/style.css", cookie))
         check("PHP file not kept by the browser", "private, no-cache", cache_control("/plugin/direct.php", cookie))
@@ -223,6 +224,45 @@ def command_line(cookie):
           bool(re.search(r"alice\s+Alice Martin\s+passkeys: 1\s+fallback: yes", php("php", GATE, "user:list", f"--data={DATA}"))))
 
 
+def tokens():
+    print("=== tokens for AI agents (front controller: /api/* is served by index.php, like WordPress permalinks)")
+    out = php("php", GATE, "token:add", "agent", "--paths=/api/*", "--methods=GET,POST", f"--data={DATA}")
+    token = re.search(r"bgt_[A-Za-z0-9_-]{43}", out).group(0)
+    header = {"X-Gate-Token": token}
+    check("token not stored in the data directory", "",
+          php("sh", "-c", f"grep -rl -- '{token}' {DATA} || true").strip())
+    check("token rule written in the .htaccess", True, "Token \"agent\"" in php("cat", "/var/www/site/.htaccess"))
+    check("GET in scope, through the front controller", (200, "app-index\n"),
+          (lambda r: (r[0], r[2]))(request("GET", "/api/posts", header)))
+    check("POST in scope", 200, request("POST", "/api/posts", header, "{}")[0])
+    check("method not granted (DELETE) refused", 302, request("DELETE", "/api/posts/1", header)[0])
+    check("path not granted (PHP file) refused", 302, request("GET", "/plugin/direct.php", header)[0])
+    check("path not granted (backup) refused", 302, request("GET", "/backup.sql", header)[0])
+    check("wrong token refused", 302, request("GET", "/api/posts", {"X-Gate-Token": token[:-1] + ("A" if token[-1] != "A" else "B")})[0])
+    check("token as a cookie refused", 302, request("GET", "/api/posts", {"Cookie": "gate=" + token})[0])
+    check("token listed", True, "agent" in php("php", GATE, "token:list", f"--data={DATA}"))
+
+    print("  lock 2 alone with a token")
+    php("sh", "-c", "cp /var/www/site/.htaccess /tmp/htaccess && sed -i '/# BEGIN backoffice-gate/,/# END backoffice-gate/d' /var/www/site/.htaccess")
+    check("lock 2: in scope allowed", 200, request("GET", "/api/posts", header)[0])
+    check("lock 2: method not granted refused", 401, request("DELETE", "/api/posts/1", header)[0])
+    check("lock 2: path not granted refused", 302, request("GET", "/plugin/direct.php", header)[0])
+    php("sh", "-c", "cp /tmp/htaccess /var/www/site/.htaccess")
+
+    php("php", GATE, "token:revoke", "agent", f"--data={DATA}")
+    check("revoked token refused", 302, request("GET", "/api/posts", header)[0])
+    check("token rule removed from the .htaccess", False, "Token \"agent\"" in php("cat", "/var/www/site/.htaccess"))
+
+    out = php("php", GATE, "token:add", "short", "--paths=/api/*", "--methods=GET", "--days=1", f"--data={DATA}")
+    short = {"X-Gate-Token": re.search(r"bgt_[A-Za-z0-9_-]{43}", out).group(0)}
+    check("token with an expiry works", 200, request("GET", "/api/posts", short)[0])
+    php("sh", "-c", f"for f in {DATA}/tokens/*; do php -r '$d = json_decode(file_get_contents($argv[1]), true); "
+                    "$d[\"expires\"] = time() - 1; file_put_contents($argv[1], json_encode($d));' \"$f\"; done")
+    php("php", GATE, "cleanup", f"--data={DATA}")
+    check("expired token: file deleted by the cron", "", php("ls", "-A", f"{DATA}/tokens").strip())
+    check("expired token refused", 302, request("GET", "/api/posts", short)[0])
+
+
 def rate_limits():
     print("=== rate limits")
     headers = {"Content-Type": "application/json", "Origin": ORIGIN}
@@ -242,6 +282,7 @@ def main():
     cookie = browser_flows(enroll_path)
     lock2_alone(cookie)
     command_line(cookie)
+    tokens()
     rate_limits()
     print()
     if failures:

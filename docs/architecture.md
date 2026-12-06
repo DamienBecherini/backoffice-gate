@@ -20,9 +20,14 @@ The three locks check the same session with the same core code. Lock 1 alone kee
 are there for the day lock 1 fails (an application or a plugin rewrites the `.htaccess` and drops the block).
 
 A session is a random 256-bit identifier (64 hex characters) sent as a cookie (`__Host-` prefix, `Secure`, `HttpOnly`,
-`SameSite=Lax`) and an empty file of the same name in a sessions directory **outside the web root**, mode `0711`: Apache
-can test that a file exists but nobody can list the directory. Apache checks the cookie format first (64 hex
-characters), so a cookie can never point elsewhere on the disk.
+`SameSite=Lax`) and a file named after the **SHA-1 of the identifier** in a sessions directory **outside the web root**,
+mode `0711`: Apache can test that a file exists but nobody can list the directory. Apache matches the cookie format
+first (64 hex characters), then computes the SHA-1 in an Apache expression (`RewriteCond expr`, tested on o2switch):
+a cookie can never point elsewhere on the disk, and a copy of the directory (a backup) holds no usable cookie.
+
+When the application sends a request on internally (front controller: WordPress permalinks send `/wp-json/…` to
+`index.php`), Apache runs the rules again on the new path: a request already let through stays let through
+(`REDIRECT_GATE_OK`, an environment variable no client can set).
 
 Apache cannot read a file's age: expiry is enforced by locks 2 and 3 when present, and always by a cleanup (cron) which
 deletes expired session files; with lock 1 alone, a session can outlive its duration by at most the cron interval.
@@ -105,9 +110,19 @@ handles them, and the prepend where the host allows it.
 
 ## Machine access
 
-Tokens are sent in a dedicated header (`X-Gate-Token`), never in `Authorization`, which applications use for their own
-credentials (WordPress application passwords). Stored hashed, one per agent, revocable one by one, limited to paths and
-methods.
+Implemented on 06/12/2026. Tokens are sent in a dedicated header (`X-Gate-Token`), never in `Authorization`, which
+applications use for their own credentials (WordPress application passwords): the token opens the gate, the application
+still asks for its own credentials.
+
+- `bin/gate token:add <name> --paths=/wp-json/* --methods=GET,POST [--days=90]` prints the token once
+  (`bgt_` + 43 characters, 256 bits). One per agent; HEAD comes with GET.
+- Stored as a file named after its SHA-1 in `<data>/tokens/` (name, paths, methods, expiry): the token itself is stored
+  nowhere.
+- Lock 1: one rule per token in the `.htaccess` block (its SHA-1, the file, the methods, the paths), rewritten by the
+  `token:*` commands. Locks 2 and 3: the same file, scope and expiry.
+- `token:revoke <name>`: file deleted and rule removed, refused at once. Expiry: refused by PHP at once, and by Apache when
+  the cron (`bin/gate cleanup`) deletes the file.
+- A token never opens `/__gate/` (sign-in API): it is not a person.
 
 ## Web servers
 
@@ -116,7 +131,9 @@ configuration, so a VPS).
 
 ## Tooling
 
-- `install --profile <name>`: writes `.user.ini`, the `.htaccess` block between markers, the configuration.
+- `install --profile <name>`: writes the configuration, the `.htaccess` block between markers, `.user.ini` with
+  `--prepend`. People: `user:add`, `user:link`, `user:list`, `user:remove`. Sessions: `session:list`, `session:end`.
+  Tokens: `token:add`, `token:list`, `token:revoke`. Cron: `cleanup` (expired sessions and tokens).
 - `doctor`: checks a host (prepend applied, Apache session check working, `/.well-known/` open) and feeds a public list
   of tested hosts.
 - Test bench: Docker (Apache + PHP-FPM, like cPanel hosts), one application per profile.
@@ -157,15 +174,19 @@ Outside the web root, mode `0711`:
 |---|---|---|
 | `config.php` | settings (origin, site name, protected and public paths, durations) | 0600 |
 | `users.json` | people, passkeys (public keys), password hashes, TOTP secrets, pending enrollments (hashed) | 0600 |
-| `sessions/` | one file per session, named after the cookie | 0711 dir, 0600 files |
+| `sessions/` | one file per session, named after the SHA-1 of the cookie | 0711 dir, 0600 files |
+| `tokens/` | one file per token, named after the SHA-1 of the token | 0711 dir, 0600 files |
+| `install.json` | the document root, so the `token:*` commands can rewrite the `.htaccess` block | 0600 |
 | `ceremonies/` | pending challenges | 0700 |
 | `ratelimit.json`, `gate.log` | | 0600 |
 | `prepend.php` | entry point of locks 2 and 3 | 0644 |
 
 ## Open questions
 
-- Session file names: store a hash of the cookie rather than the cookie itself (Apache expressions offer `sha1()`), so a
-  leaked directory listing gives nothing away? Meanwhile, backups of the account should leave out `<data>/sessions/`.
+- The `X-Gate-Token` header still reaches the application, which could log it. Remove it once checked
+  (`RequestHeader unset`), if the host's Apache runs it after the rewrite rules?
+- WordPress also answers the REST API at `/index.php?rest_route=/…`: a token limited to `/wp-json/*` does not open it
+  (safe, but agents must use `/wp-json/`).
 - TOTP secrets are stored in clear in `users.json` (needed to check codes): a copy of the data directory gives them away,
   though the password hash is still needed. Encrypt them with a key kept elsewhere (`config.php`)?
 - Behaviour behind LiteSpeed (`.user.ini` and `RewriteCond -f` support).

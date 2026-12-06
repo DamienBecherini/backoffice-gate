@@ -84,10 +84,13 @@ Release built with `composer install --no-dev` and copied to the account (`bin`,
   the host: responses to a session carry `Cache-Control: private, no-cache`, and after signing out the browser asks the
   server again and is refused.
 
+Also on 06/12/2026: Apache expressions work in `.htaccess` (`RewriteCond expr`, `req()`, `sha1()`, `=~` with `$1`,
+`-f`), so session and token files are named after a SHA-1. Checked from outside: session found by its hash, front
+controller (`/api/` → `index.php`) open to a session and to a token in scope; token refused on other paths, other
+methods, when wrong, revoked; the token is stored nowhere on the account.
+
 ## To test
 
-- `RewriteCond expr` with `sha1()`, so session and token files are named after a hash, not the secret itself (a copy of
-  the home directory, such as a backup, would then hold no usable session).
 - An authorization rule in Apache expressions (`Require expr`) instead of `mod_rewrite`: rewrite rules of a child
   `.htaccess` replace those of its parent, authorization rules can be merged.
 - Tiger Protect (o2switch's firewall) against an AI agent's repeated API calls: it answered 429 to automated browsers

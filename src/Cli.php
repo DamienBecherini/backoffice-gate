@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace BackofficeGate;
 
-/** bin/gate: installation, people, sessions. */
+/** bin/gate: installation, people, sessions, tokens. */
 final class Cli
 {
     private const USAGE = <<<TXT
@@ -17,7 +17,11 @@ final class Cli
           user:remove <name>                        remove a person and end their sessions
           session:list
           session:end <name>                        end all sessions of a person
-          session:cleanup                           delete expired sessions (cron, every few minutes)
+          token:add <name> --paths=/a/*,/b/* --methods=GET,POST [--days=90]
+                                                    token for an AI agent or a script (X-Gate-Token header), shown once
+          token:list
+          token:revoke <name>
+          cleanup                                   delete expired sessions and tokens (cron, every few minutes)
 
         TXT;
 
@@ -48,6 +52,7 @@ final class Cli
             $users = new Users($config);
             $sessions = new Sessions($config);
             $log = new Log($config);
+            $tokens = new Tokens($config);
             switch ($command) {
                 case 'user:add':
                     $name = self::argument($args);
@@ -84,9 +89,44 @@ final class Cli
                     $log->write('sessions-ended', $name);
                     echo $sessions->destroyUser($name) . " session(s) ended.\n";
                     return 0;
+                case 'cleanup':
                 case 'session:cleanup':
                     $sessions->cleanup();
+                    $before = count(glob($config->tokensDir() . '/*') ?: []);
+                    if (count($tokens->all()) !== $before) {
+                        Installer::refreshHtaccess($config);
+                    }
                     return 0;
+                case 'token:add':
+                    $name = self::argument($args);
+                    $list = fn (string $key) => array_values(array_filter(array_map('trim', explode(',', (string) ($options[$key] ?? '')))));
+                    $days = isset($options['days']) ? (int) $options['days'] : null;
+                    $token = $tokens->add($name, $list('paths'), $list('methods'), $days);
+                    try {
+                        Installer::refreshHtaccess($config);
+                    } catch (\RuntimeException $e) {
+                        $tokens->revoke($name);
+                        throw $e;
+                    }
+                    $log->write('token-added', $name);
+                    $added = $tokens->find($name);
+                    echo "Token for $name (shown once, store it now; send it in the " . Tokens::HEADER . " header):\n$token\n"
+                        . 'Allowed: ' . implode(',', $added['methods']) . ' on ' . implode(' ', $added['paths'])
+                        . ($days !== null ? ', until ' . date('Y-m-d H:i', (int) $added['expires']) : ', no expiry') . "\n";
+                    return 0;
+                case 'token:list':
+                    foreach ($tokens->all() as $token) {
+                        printf("%-20s %-16s %-30s since %s, %s\n", $token['name'], implode(',', $token['methods']), implode(' ', $token['paths']),
+                            date('Y-m-d', $token['created']), $token['expires'] !== null ? 'until ' . date('Y-m-d H:i', $token['expires']) : 'no expiry');
+                    }
+                    return 0;
+                case 'token:revoke':
+                    $name = self::argument($args);
+                    $found = $tokens->revoke($name);
+                    Installer::refreshHtaccess($config);
+                    $log->write('token-revoked', $name);
+                    echo $found ? "Token $name revoked.\n" : "No such token: $name\n";
+                    return $found ? 0 : 1;
                 default:
                     fwrite(STDERR, self::USAGE);
                     return 2;

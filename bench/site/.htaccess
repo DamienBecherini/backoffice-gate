@@ -1,0 +1,4 @@
+# Stands for an application's own rules (WordPress permalinks): /api/... is served by index.php, an internal redirect.
+# bin/gate install puts its block above this.
+RewriteEngine On
+RewriteRule ^api/ index.php [L]

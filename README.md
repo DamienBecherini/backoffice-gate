@@ -10,7 +10,8 @@ hosting** (cPanel, o2switch…), with no third party such as Cloudflare Access a
 - No account creation page: an administrator issues a **one-time enrollment link** from the command line.
 - Requests without a valid session never reach the application: Apache checks the session before PHP runs (`.htaccess`),
   and PHP checks it again before the application where the host allows it.
-- Planned: revocable **tokens for AI agents and scripts**, limited to some paths and HTTP methods (REST API, MCP…).
+- **Tokens for AI agents and scripts**, revocable one by one, limited to some paths and HTTP methods (REST API, MCP…),
+  sent in an `X-Gate-Token` header; only their SHA-1 is stored.
 
 The gate knows nothing about the applications it protects: an application is described by a **profile** (protected
 paths, public paths, machine access).
@@ -21,16 +22,17 @@ paths, public paths, machine access).
 composer install --no-dev
 bin/gate install --docroot=<web root> --data=<directory outside the web root> --origin=https://<host> [--prepend]
 bin/gate user:add alice --display="Alice Martin" --data=<data directory>   # prints a one-time enrollment link
+bin/gate token:add claude --paths=/wp-json/* --methods=GET,POST --days=90 --data=<data directory>   # prints the token once
 ```
 
-Then a cron job every few minutes: `bin/gate session:cleanup --data=<data directory>`. All commands: `bin/gate help`.
+Then a cron job every few minutes: `bin/gate cleanup --data=<data directory>`. All commands: `bin/gate help`.
 
 ## Status
 
 | Part | State |
 |---|---|
-| Lock 1 (Apache), lock 2 (prepend), sessions, passkeys, TOTP fallback, rate limits, installer, command line | written; unit tests and an end-to-end test (`bench/`) pass |
-| Tested on o2switch | lock 1, enrollment and passkey sign-in in Chrome with a real passkey (`docs/hosts/o2switch.md`) |
-| Tokens for AI agents, WordPress profile and must-use plugin, integrity cron, `doctor` | not started |
+| Lock 1 (Apache), lock 2 (prepend), sessions, passkeys, TOTP fallback, rate limits, tokens, installer, command line | written; unit tests and an end-to-end test (`bench/`) pass |
+| Tested on o2switch | lock 1, enrollment and passkey sign-in in Chrome with a real passkey, tokens (`docs/hosts/o2switch.md`) |
+| WordPress profile and must-use plugin, integrity cron, `doctor` | not started |
 
 Design: [`docs/architecture.md`](docs/architecture.md). Hosts: [`docs/hosts/`](docs/hosts/).

@@ -9,6 +9,7 @@ use BackofficeGate\Config;
 use BackofficeGate\Encoding;
 use BackofficeGate\RateLimiter;
 use BackofficeGate\Sessions;
+use BackofficeGate\Tokens;
 use BackofficeGate\Users;
 use PHPUnit\Framework\TestCase;
 
@@ -23,6 +24,7 @@ final class StoresTest extends TestCase
         $this->dir = sys_get_temp_dir() . '/gate-test-' . bin2hex(random_bytes(4));
         mkdir("{$this->dir}/sessions", 0711, true);
         mkdir("{$this->dir}/ceremonies", 0700);
+        mkdir("{$this->dir}/tokens", 0711);
         $this->config = Config::fromArray($this->dir, ['origin' => 'https://cms.example.com', 'session_duration' => 60]);
     }
 
@@ -37,19 +39,86 @@ final class StoresTest extends TestCase
         $id = $sessions->create('alice');
         self::assertMatchesRegularExpression('/\A[a-f0-9]{64}\z/', $id);
         self::assertSame('alice', $sessions->get($id)['user']);
-        self::assertSame(0600, fileperms("{$this->dir}/sessions/$id") & 0777);
+        self::assertSame(0600, fileperms("{$this->dir}/sessions/" . sha1($id)) & 0777);
         $sessions->destroy($id);
         self::assertNull($sessions->get($id));
+        self::assertFileDoesNotExist("{$this->dir}/sessions/" . sha1($id));
+    }
+
+    public function testSessionFileIsNotTheCookie(): void
+    {
+        $sessions = new Sessions($this->config);
+        $id = $sessions->create('alice');
         self::assertFileDoesNotExist("{$this->dir}/sessions/$id");
+        self::assertSame([sha1($id)], array_values(array_diff(scandir("{$this->dir}/sessions"), ['.', '..'])));
+    }
+
+    public function testTokenScope(): void
+    {
+        $tokens = new Tokens($this->config);
+        $token = $tokens->add('agent', ['/wp-json/*'], ['get', 'POST']);
+        self::assertMatchesRegularExpression(Tokens::FORMAT, $token);
+        self::assertFileExists("{$this->dir}/tokens/" . sha1($token));
+        self::assertSame(0600, fileperms("{$this->dir}/tokens/" . sha1($token)) & 0777);
+        self::assertStringNotContainsString($token, (string) file_get_contents("{$this->dir}/tokens/" . sha1($token)));
+
+        self::assertNotNull($tokens->allows($token, 'GET', '/wp-json/wp/v2/posts'));
+        self::assertNotNull($tokens->allows($token, 'HEAD', '/wp-json/'), 'HEAD comes with GET');
+        self::assertNotNull($tokens->allows($token, 'POST', '/wp-json/wp/v2/posts'));
+        self::assertNull($tokens->allows($token, 'DELETE', '/wp-json/wp/v2/posts/1'), 'method not granted');
+        self::assertNull($tokens->allows($token, 'GET', '/wp-admin/'), 'path not granted');
+        self::assertNull($tokens->allows($token . 'x', 'GET', '/wp-json/'), 'malformed');
+        self::assertNull($tokens->allows('bgt_' . str_repeat('A', 43), 'GET', '/wp-json/'), 'unknown');
+        self::assertNull($tokens->allows(['x'], 'GET', '/wp-json/'));
+    }
+
+    public function testTokenRevokeAndExpiry(): void
+    {
+        $tokens = new Tokens($this->config);
+        $a = $tokens->add('a', ['/*'], ['GET']);
+        $b = $tokens->add('b', ['/*'], ['GET'], 30);
+        self::assertSame(['a', 'b'], array_column($tokens->all(), 'name'));
+        self::assertTrue($tokens->revoke('a'));
+        self::assertNull($tokens->allows($a, 'GET', '/'));
+        self::assertFalse($tokens->revoke('a'));
+
+        $file = "{$this->dir}/tokens/" . sha1($b);
+        $data = json_decode((string) file_get_contents($file), true);
+        file_put_contents($file, json_encode(['expires' => time() - 1] + $data));
+        self::assertNull($tokens->allows($b, 'GET', '/'));
+        self::assertFileDoesNotExist($file, 'an expired token file is deleted, so Apache refuses it too');
+    }
+
+    public function testTokenRefusals(): void
+    {
+        $tokens = new Tokens($this->config);
+        $tokens->add('a', ['/*'], ['GET']);
+        $cases = [
+            'same name' => fn () => $tokens->add('a', ['/*'], ['GET']),
+            'bad name' => fn () => $tokens->add('a b', ['/*'], ['GET']),
+            'no path' => fn () => $tokens->add('c', [], ['GET']),
+            'path with Apache syntax' => fn () => $tokens->add('c', ['/a$'], ['GET']),
+            'unknown method' => fn () => $tokens->add('c', ['/*'], ['TRACE']),
+            'no method' => fn () => $tokens->add('c', ['/*'], []),
+            'zero days' => fn () => $tokens->add('c', ['/*'], ['GET'], 0),
+        ];
+        foreach ($cases as $label => $case) {
+            try {
+                $case();
+                self::fail("accepted: $label");
+            } catch (\InvalidArgumentException) {
+                self::addToAssertionCount(1);
+            }
+        }
     }
 
     public function testExpiredSessionIsDeleted(): void
     {
         $sessions = new Sessions($this->config);
         $id = $sessions->create('alice');
-        file_put_contents("{$this->dir}/sessions/$id", json_encode(['user' => 'alice', 'created' => 1, 'expires' => time() - 1]));
+        file_put_contents("{$this->dir}/sessions/" . sha1($id), json_encode(['user' => 'alice', 'created' => 1, 'expires' => time() - 1]));
         self::assertSame(0, $sessions->cleanup());
-        self::assertFileDoesNotExist("{$this->dir}/sessions/$id");
+        self::assertFileDoesNotExist("{$this->dir}/sessions/" . sha1($id));
     }
 
     public function testSessionIdsThatAreNotIds(): void

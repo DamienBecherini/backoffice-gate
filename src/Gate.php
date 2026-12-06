@@ -30,6 +30,10 @@ final class Gate
         if ($session !== null) {
             return;
         }
+        $token = $_SERVER['HTTP_X_GATE_TOKEN'] ?? null;
+        if ($token !== null && (new Tokens($config))->allows($token, (string) ($_SERVER['REQUEST_METHOD'] ?? 'GET'), $path) !== null) {
+            return;
+        }
         self::deny($path);
     }
 

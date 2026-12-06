@@ -36,12 +36,45 @@ final class InstallerTest extends TestCase
     public function testBlockContent(): void
     {
         $block = $this->block();
-        self::assertStringContainsString('(?:^|;\s*)__Host\-gate=([a-f0-9]{64})(?:;|$)', $block);
-        self::assertStringContainsString('RewriteCond "/home/u/gate-data/sessions/%1" -f', $block);
+        self::assertStringContainsString(
+            "RewriteCond expr \"%{HTTP_COOKIE} =~ /(?:^|;\\s*)__Host\\-gate=([a-f0-9]{64})(?:;|\$)/ && -f '/home/u/gate-data/sessions/' . sha1(\$1)\"",
+            $block);
+        self::assertStringContainsString("RewriteCond %{ENV:REDIRECT_GATE_OK} =1\nRewriteRule ^ - [E=GATE_OK:1]", $block);
         self::assertStringContainsString('RewriteCond %{REQUEST_URI} ^(?:/.*)$', $block);
         self::assertStringContainsString('RewriteCond %{REQUEST_URI} !^(?:/\.well\-known/.*)$', $block);
         self::assertStringContainsString("<IfModule !mod_rewrite.c>\n    Require all denied", $block);
         self::assertStringNotContainsString('[L]', str_replace('[R=302,L,QSD]', '', $block), 'a valid session must not stop the rules that follow');
+    }
+
+    public function testTokenRules(): void
+    {
+        $key = sha1('bgt_x');
+        $block = Installer::htaccessBlock(Config::fromArray('/home/u/gate-data', ['origin' => 'https://cms.example.com']),
+            [['key' => $key, 'name' => 'agent', 'paths' => ['/wp-json/*'], 'methods' => ['GET', 'HEAD']]]);
+        self::assertStringContainsString(
+            "RewriteCond expr \"req('X-Gate-Token') =~ /^bgt_[A-Za-z0-9_-]{43}\$/ && sha1(req('X-Gate-Token')) == '$key' && -f '/home/u/gate-data/tokens/$key'\"\n"
+            . "RewriteCond %{REQUEST_METHOD} ^(?:GET|HEAD)\$\n"
+            . "RewriteCond %{REQUEST_URI} ^(?:/wp\\-json/.*)\$\n"
+            . 'RewriteRule ^ - [E=GATE_OK:1]',
+            $block);
+        self::assertLessThan(strpos($block, 'R=302'), strpos($block, "Token \"agent\""), 'token rules come before the redirect');
+    }
+
+    public function testRefusesMalformedTokenFilesAndDataPaths(): void
+    {
+        $config = Config::fromArray('/home/u/gate-data', ['origin' => 'https://cms.example.com']);
+        $good = ['key' => sha1('x'), 'name' => 'agent', 'paths' => ['/*'], 'methods' => ['GET']];
+        foreach ([['key' => '../x'] + $good, ['name' => "a\nb"] + $good, ['methods' => ['GET|.*']] + $good,
+                     ['paths' => ['/a$']] + $good] as $token) {
+            try {
+                Installer::htaccessBlock($config, [$token]);
+                self::fail('accepted: ' . json_encode($token));
+            } catch (\InvalidArgumentException) {
+                self::addToAssertionCount(1);
+            }
+        }
+        $this->expectException(\InvalidArgumentException::class);
+        Installer::htaccessBlock(Config::fromArray("/home/u/it's", ['origin' => 'https://cms.example.com']));
     }
 
     public function testHttpUsesAPlainCookieName(): void
