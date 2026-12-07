@@ -97,7 +97,8 @@ function onLoginPage() {
   const fromManager = () => { if (forManager.value) user.value = plainName(forManager.value); };
   forManager.addEventListener('input', fromManager);
   forManager.addEventListener('change', fromManager);
-  fallback.closest('details').addEventListener('toggle', fromManager);
+  // Opening or closing the other method: the message left by a passkey attempt must not read as an answer to this form.
+  fallback.closest('details').addEventListener('toggle', () => { message('', false); fromManager(); });
   fromManager();
   fallback.addEventListener('submit', (event) => {
     event.preventDefault();
