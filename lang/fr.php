@@ -10,6 +10,7 @@ return [
     'Sign in with a passkey' => 'Se connecter avec une clé d’accès',
     'Other method: password and code' => 'Autre méthode : mot de passe et code',
     'User name' => 'Identifiant',
+    ':name (gate)' => ':name (barrière)',
     'Password' => 'Mot de passe',
     'Code from the authenticator app' => 'Code de l’application d’authentification',
 

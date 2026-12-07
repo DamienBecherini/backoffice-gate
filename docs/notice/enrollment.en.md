@@ -31,6 +31,9 @@ it: whoever opens it first creates the passkey.
    a password of 12 characters at least, then type the six-digit code the app shows. You have 30 minutes, and a typo
    can be corrected without starting over. You can also skip this step and do it later: once signed in, the sign-in
    page offers "Set up a backup method" and asks for your passkey once more.
+   - If your browser offers to save this password, it files it under "[user name] (gate)". If it offers instead to
+     update the password of the back office itself (WordPress, for example), decline: they are two different
+     passwords.
 4. "All set.": you are done.
 
 ## Afterwards

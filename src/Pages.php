@@ -18,6 +18,13 @@ final class Pages
         'This device already has a passkey for this account: confirm with it to continue.',
     ];
 
+    /**
+     * The name password managers save the backup password under. The back office behind the gate has its own sign-in
+     * on the same address, often with the same user name: under that name alone, the browser would replace one
+     * password with the other (it happened: the password of WordPress replaced by the gate's).
+     */
+    private const MANAGER_NAME = ':name (gate)';
+
     private readonly I18n $i18n;
 
     public function __construct(private readonly Config $config)
@@ -40,14 +47,15 @@ final class Pages
             <details>
                 <summary>{$this->t('Other method: password and code')}</summary>
                 <form id="fallback-login">
-                    <label>{$this->t('User name')} <input name="user" autocomplete="username" required></label>
+                    <label>{$this->t('User name')} <input name="user" autocomplete="off" autocapitalize="none" spellcheck="false" required></label>
+                    <input class="for-password-manager" type="text" autocomplete="username" tabindex="-1" aria-hidden="true">
                     <label>{$this->t('Password')} <input name="password" type="password" autocomplete="current-password" required></label>
                     <label>{$this->t('Code from the authenticator app')} <input name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required></label>
                     <button>{$this->t('Sign in')}</button>
                 </form>
             </details>
             <p class="message" role="status"></p>
-            HTML, ['next' => $next]);
+            HTML, ['next' => $next, 'manager' => $this->i18n->t(self::MANAGER_NAME)]);
     }
 
     /** Link to set up the backup method, for a signed-in person who has none. */
@@ -78,6 +86,7 @@ final class Pages
                 <img id="qr" alt="{$this->t('QR code for the authenticator app')}">
                 <p class="small">{$this->t('Or type this key in the app:')} <code id="secret"></code></p>
                 <form id="fallback-setup">
+                    <input class="for-password-manager" type="text" autocomplete="username" tabindex="-1" aria-hidden="true" readonly>
                     <label>{$this->t('Password (:n characters at least)', [':n' => '<span id="min-password">12</span>'], false)} <input name="password" type="password" autocomplete="new-password" required></label>
                     <label>{$this->t('Code shown by the app')} <input name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required></label>
                     <button>{$this->t('Save the backup method')}</button>
@@ -90,7 +99,7 @@ final class Pages
                 <p><a class="button" href="/">{$this->t('Continue')}</a></p>
             </section>
             <p class="message" role="status"></p>
-            HTML);
+            HTML, ['manager' => $this->i18n->t(self::MANAGER_NAME)]);
     }
 
     /** @param array<string, string> $data */

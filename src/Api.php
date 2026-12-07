@@ -184,7 +184,7 @@ final class Api
      * What the page needs to set up the backup method, for a person who has none: called only right after their
      * passkey was created or checked.
      *
-     * @return array{fallback?: array{ceremony: string, qr: string, secret: string, minPassword: int}}
+     * @return array{fallback?: array{ceremony: string, qr: string, secret: string, minPassword: int, user: string}}
      */
     private function fallbackOffer(string $name): array
     {
@@ -202,6 +202,7 @@ final class Api
             'qr' => $totp->qrCode($name . '@' . $this->config->rpId(), $secret),
             'secret' => $secret,
             'minPassword' => self::MIN_PASSWORD,
+            'user' => $name,
         ]];
     }
 

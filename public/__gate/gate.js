@@ -65,6 +65,18 @@ async function passkeyCreate(token, label) {
   });
 }
 
+// Password managers file what they save under the address and the user name. The back office behind the gate signs
+// people in on the same address, often under the same name: the browser would then replace one password with the
+// other. So managers read the name from a field of their own, out of sight: « alice (gate) ».
+const managerPattern = (document.body.dataset.manager || ':name').split(':name');
+const managerName = (user) => (user ? managerPattern[0] + user + managerPattern[1] : '');
+const plainName = (value) => {
+  const name = value.trim();
+  const [before, after] = managerPattern;
+  return name.length > before.length + after.length && name.startsWith(before) && name.endsWith(after)
+    ? name.slice(before.length, name.length - after.length) : name;
+};
+
 function onLoginPage() {
   const next = document.body.dataset.next || '/';
   const go = (data) => { window.location.assign(data.next || next); };
@@ -77,11 +89,22 @@ function onLoginPage() {
     message(t('Waiting for your passkey…'), false);
     passkeyLogin(next).then(go, (e) => message(webAuthnError(e)));
   });
-  document.getElementById('fallback-login').addEventListener('submit', (event) => {
+  const fallback = document.getElementById('fallback-login');
+  const user = fallback.elements.user;
+  const forManager = fallback.querySelector('.for-password-manager');
+  user.addEventListener('input', () => { forManager.value = managerName(plainName(user.value)); });
+  // Filled by the password manager: the name shown follows.
+  const fromManager = () => { if (forManager.value) user.value = plainName(forManager.value); };
+  forManager.addEventListener('input', fromManager);
+  forManager.addEventListener('change', fromManager);
+  fallback.closest('details').addEventListener('toggle', fromManager);
+  fromManager();
+  fallback.addEventListener('submit', (event) => {
     event.preventDefault();
     const form = new FormData(event.target);
+    forManager.value = managerName(plainName(form.get('user')));
     api('fallback-login', {
-      user: form.get('user'), password: form.get('password'), code: form.get('code'), next,
+      user: plainName(form.get('user')), password: form.get('password'), code: form.get('code'), next,
     }).then(go, (e) => message(e.message));
   });
 }
@@ -101,6 +124,7 @@ function onEnrollPage() {
     document.getElementById('qr').src = answer.fallback.qr;
     document.getElementById('secret').textContent = answer.fallback.secret;
     document.getElementById('min-password').textContent = answer.fallback.minPassword;
+    document.querySelector('#fallback-setup .for-password-manager').value = managerName(answer.fallback.user || '');
     show('step-fallback');
   };
   if (window.location.hash === '#backup') {

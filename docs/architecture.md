@@ -206,6 +206,12 @@ lacks them: o2switch has no sodium and passkeys work).
   checked, and only to a person who has none; it is never replaced from the web (`fallback:remove`, then the person sets
   a new one with their passkey). A stolen session, or a script injected into the application, cannot give itself a
   password and a code that would outlast the session.
+- **Password managers**: the application behind the gate signs people in on the same address, often under the same
+  user name, and a browser files a password under the address and the name: saved under the bare name, the backup
+  password would replace the application's (it happened with WordPress and Firefox). Both forms carry a field for
+  password managers only (`autocomplete="username"`, out of sight, not sent) holding « alice (gate) »; the name typed
+  is in a field marked `autocomplete="off"`. What a browser does with it cannot be tested by the bench: it has to be checked by
+  hand in Firefox and Chrome.
 - **Pages**: strict Content-Security-Policy (scripts and styles from the gate only), no framing, no referrer, no cache.
 - **Log**: `<data>/gate.log`, one line per event (sign-in, failure, enrollment, sign-out), addresses as a keyed hash;
   past 1 MiB it becomes `gate.log.1` and a new one starts.

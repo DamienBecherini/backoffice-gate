@@ -162,6 +162,8 @@ def browser_flows(enroll_path):
         cookie = {"Cookie": "gate=" + session_cookie(context)}
         check("no backup method yet: the sign-in page offers it", True,
               "/__gate/enroll.php#backup" in request("GET", "/__gate/login.php", cookie)[2])
+        check("backup method: the name for password managers is not the bare user name", "alice (gate)",
+              page.input_value("#fallback-setup .for-password-manager"))
         page.fill("#fallback-setup input[name=password]", PASSWORD)
         page.fill("#fallback-setup input[name=code]", "000000" if totp(secret) != "000000" else "111111")
         page.click("#fallback-setup button")
@@ -204,7 +206,16 @@ def browser_flows(enroll_path):
         context.clear_cookies()
         page.goto(ORIGIN + "/__gate/login.php")
         page.click("summary")
-        page.fill("#fallback-login input[name=user]", "alice")
+        # A password manager fills its own field: the name shown follows, without the suffix.
+        page.evaluate("""() => { const f = document.querySelector('#fallback-login .for-password-manager');
+            f.value = 'alice (gate)'; f.dispatchEvent(new Event('input', { bubbles: true })); }""")
+        check("name filled by a password manager: shown without its suffix", "alice", page.input_value("#fallback-login input[name=user]"))
+        # Typed by hand, or filled in the visible field with its suffix: same result.
+        page.fill("#fallback-login input[name=user]", "alice (gate)")
+        check("sign-in: the name for password managers follows what is typed", "alice (gate)",
+              page.input_value("#fallback-login .for-password-manager"))
+        check("the field for password managers is not sent and not in the tab order", (None, "-1"),
+              (page.get_attribute("#fallback-login .for-password-manager", "name"), page.get_attribute("#fallback-login .for-password-manager", "tabindex")))
         page.fill("#fallback-login input[name=password]", PASSWORD)
         page.fill("#fallback-login input[name=code]", setup_code)
         page.click("#fallback-login button")

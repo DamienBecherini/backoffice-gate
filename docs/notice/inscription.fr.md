@@ -34,6 +34,9 @@ transférez à personne : la première personne qui l'ouvre crée la clé.
    chiffres affiché par l'application. Vous avez 30 minutes, et une faute de frappe se corrige sans tout recommencer.
    Vous pouvez aussi passer cette étape et la faire plus tard : une fois connecté, la page de connexion propose
    « Ajouter une méthode de secours » et vous demande encore une fois votre clé d'accès.
+   - Si votre navigateur propose d'enregistrer ce mot de passe, il le range sous « [identifiant] (barrière) ». S'il
+     propose à la place de mettre à jour le mot de passe du back-office lui-même (WordPress, par exemple), refusez :
+     ce sont deux mots de passe différents.
 4. « C'est prêt. » : c'est terminé.
 
 ## Ensuite
