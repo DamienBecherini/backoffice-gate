@@ -8,7 +8,8 @@ namespace BackofficeGate;
  * JSON endpoints behind /__gate/api.php?action=…, called by gate.js. Binary WebAuthn fields travel as base64url.
  *
  * enroll-options, enroll-finish       first passkey, from a one-time enrollment link
- * login-options, login-finish         sign in with a passkey (with the enrollment token: also uses up that link)
+ * login-options, login-finish         sign in with a passkey (with the enrollment token: also uses up that link;
+ *                                     with a user name: for a device that finds its passkey only when it is named)
  * fallback-login                      sign in with password + TOTP code
  * fallback-finish                     set up password + TOTP
  * logout
@@ -49,7 +50,7 @@ final class Api
         match ($action) {
             'enroll-options' => $this->enrollOptions($body),
             'enroll-finish' => $this->enrollFinish($body),
-            'login-options' => $this->loginOptions(),
+            'login-options' => $this->loginOptions($body),
             'login-finish' => $this->loginFinish($body),
             'fallback-login' => $this->fallbackLogin($body),
             'fallback-finish' => $this->fallbackFinish($body),
@@ -103,13 +104,44 @@ final class Api
         Http::json(['ok' => true] + $this->fallbackOffer($name));
     }
 
-    private function loginOptions(): never
+    /** @param array<string, mixed> $body */
+    private function loginOptions(array $body): never
     {
         $this->refuseIfBlocked();
         $this->countAsk();
-        [$args, $challenge] = (new Passkeys($this->config))->requestOptions();
+        [$args, $challenge] = (new Passkeys($this->config))->requestOptions($this->passkeysToName($body));
         $ceremony = $this->ceremonies->start('login', ['challenge' => Encoding::base64UrlEncode($challenge)]) ?? $this->tooMany();
         Http::json(['ceremony' => $ceremony, 'options' => $args]);
+    }
+
+    /**
+     * The passkeys to name in the request. None by default: the device offers the passkeys it knows for the site, and
+     * nobody types a name. But some devices keep a passkey they find only when the site names it (Firefox on Android,
+     * on some phones, whatever the site asked for at creation): for them the page can give a user name.
+     *
+     * A name typed by anyone must not tell which names exist: a name without passkeys gets an identifier too, always
+     * the same for that name. (A person with several passkeys still gets several: see the threat model.)
+     *
+     * @param array<string, mixed> $body
+     * @return list<string> binary credential identifiers
+     */
+    private function passkeysToName(array $body): array
+    {
+        $ids = fn (string $name): array => array_values(array_filter(array_map(
+            fn ($p) => (string) Encoding::base64UrlDecode((string) ($p['id'] ?? '')),
+            $this->users->find($name)['passkeys'] ?? [],
+        )));
+        // The person is known already: an enrollment link reopened, or a session (backup method being set up).
+        $known = $this->users->findByEnrollmentToken($body['token'] ?? null)
+            ?? ($this->sessions->get($_COOKIE[$this->config->cookieName()] ?? null)['user'] ?? null);
+        if ($known !== null) {
+            return $ids($known);
+        }
+        $name = $body['user'] ?? null;
+        if (!Users::isValidName($name)) {
+            return [];
+        }
+        return $ids($name) ?: [hash_hmac('sha256', "no-passkey:$name", $this->config->secret(), true)];
     }
 
     /** @param array<string, mixed> $body */

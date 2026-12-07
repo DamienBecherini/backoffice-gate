@@ -9,6 +9,10 @@ return [
     'Sign out' => 'Se déconnecter',
     'Sign in with a passkey' => 'Se connecter avec une clé d’accès',
     'Other method: password and code' => 'Autre méthode : mot de passe et code',
+    'My passkey is not offered' => 'Ma clé d’accès n’est pas proposée',
+    'Some browsers (Firefox on Android, for one) keep a passkey that the device finds only when the site names you.'
+        => 'Certains navigateurs (Firefox sur Android, par exemple) gardent une clé d’accès que l’appareil ne retrouve que si le site vous nomme.',
+    'Sign in with my passkey' => 'Se connecter avec ma clé d’accès',
     'User name' => 'Identifiant',
     ':name (gate)' => ':name (barrière)',
     'Password' => 'Mot de passe',

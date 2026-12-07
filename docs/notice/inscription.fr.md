@@ -43,6 +43,9 @@ transférez à personne : la première personne qui l'ouvre crée la clé.
 ## Ensuite
 
 - Pour entrer : [adresse du back-office], puis « Se connecter avec une clé d'accès ».
+- Si votre appareil répond qu'aucune clé d'accès n'est disponible (cela arrive avec Firefox sur Android) : ouvrez
+  « Ma clé d'accès n'est pas proposée », saisissez votre identifiant ([identifiant]) et validez. Ce navigateur s'en
+  souvient pour les fois suivantes.
 - Sans votre appareil : « Autre méthode : mot de passe et code », avec votre identifiant ([identifiant]), votre mot
   de passe et le code du moment. Le champ affiche ensuite « [identifiant] (barrière) » : c'est normal, c'est le nom
   sous lequel votre navigateur range ce mot de passe.

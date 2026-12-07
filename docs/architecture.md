@@ -186,6 +186,12 @@ lacks them: o2switch has no sodium and passkeys work).
   access logs; the page removes it from the address bar. `user:link` issues a new one (new device, lost passkey).
 - **Passkey first**: discoverable credential (no user name to type), user verification required (fingerprint, face or
   PIN), so a passkey is two factors on its own. Attestation `none`.
+- **Passkey by user name**: some devices keep a passkey they find only when the site names it, whatever the site asked
+  for (Firefox on Android, on some phones: the device answers « no passkey available »). The sign-in page then takes a
+  user name (« My passkey is not offered », opened after a failed attempt) and the request names that person's
+  passkeys. A name that worked is kept in that browser (`localStorage`), and the main button uses it. A name without
+  passkeys gets an identifier too, always the same for that name. A reopened enrollment link and the backup step of a
+  signed-in person name the passkeys of the person they already know.
 - **Fallback, optional, offered right after enrollment**: password (12 characters at least, `password_hash`) plus a TOTP
   code. A code's time slice can be used once (replay refused).
 - **One-time ceremonies**: every WebAuthn challenge and every TOTP secret being set up is a file in

@@ -39,6 +39,8 @@ it: whoever opens it first creates the passkey.
 ## Afterwards
 
 - To enter: [back office address], then "Sign in with a passkey".
+- If your device answers that no passkey is available (it happens with Firefox on Android): open "My passkey is not
+  offered", type your user name ([user name]) and confirm. That browser remembers it for the next times.
 - Without your device: "Other method: password and code", with your user name ([user name]), your password and the
   current code. The field then shows "[user name] (gate)": that is expected, it is the name your browser files this
   password under.

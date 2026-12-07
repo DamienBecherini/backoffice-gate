@@ -44,6 +44,14 @@ final class Pages
             <p class="message" role="status"></p>
             HTML : <<<HTML
             <p><button type="button" id="passkey-login">{$this->t('Sign in with a passkey')}</button></p>
+            <details id="passkey-named">
+                <summary>{$this->t('My passkey is not offered')}</summary>
+                <form>
+                    <p class="small">{$this->t('Some browsers (Firefox on Android, for one) keep a passkey that the device finds only when the site names you.')}</p>
+                    <label>{$this->t('User name')} <input name="user" autocomplete="username" autocapitalize="none" spellcheck="false" required></label>
+                    <button>{$this->t('Sign in with my passkey')}</button>
+                </form>
+            </details>
             <details>
                 <summary>{$this->t('Other method: password and code')}</summary>
                 <form id="fallback-login">

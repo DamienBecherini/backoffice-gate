@@ -67,10 +67,13 @@ final class Passkeys
         }
     }
 
-    /** @return array{0: mixed, 1: string} [options for navigator.credentials.get, challenge (binary)] */
-    public function requestOptions(): array
+    /**
+     * @param list<string> $credentialIds passkeys to name (binary ids); none: the device offers those it knows for the site
+     * @return array{0: mixed, 1: string} [options for navigator.credentials.get, challenge (binary)]
+     */
+    public function requestOptions(array $credentialIds = []): array
     {
-        $args = $this->webAuthn->getGetArgs([], self::TIMEOUT, true, true, true, true, true, true);
+        $args = $this->webAuthn->getGetArgs($credentialIds, self::TIMEOUT, true, true, true, true, true, true);
         return [$args, $this->webAuthn->getChallenge()->getBinaryString()];
     }
 

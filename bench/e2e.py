@@ -202,10 +202,29 @@ def browser_flows(enroll_path):
         page.wait_for_url(ORIGIN + "/plugin/direct.php", timeout=15000)
         check("back on the page asked for", "plugin-direct", page.text_content("body").strip())
 
+        print("=== passkey sign-in by user name (a device that finds its passkey only when the site names the person)")
+        page.goto(ORIGIN + "/__gate/login.php")
+        page.click("#logout")
+        page.wait_for_selector("#passkey-login")
+        page.click("#passkey-named summary")
+        page.fill("#passkey-named input[name=user]", "alice")
+        page.click("#passkey-named button")
+        page.wait_for_url(ORIGIN + "/", timeout=15000)
+        check("signed in with the passkey, by name", "app-index", page.text_content("body").strip())
+        page.goto(ORIGIN + "/__gate/login.php")
+        page.click("#logout")
+        page.wait_for_selector("#passkey-login")
+        check("the name is kept on this device", "alice", page.input_value("#passkey-named input[name=user]"))
+        with page.expect_request(lambda r: "action=login-options" in r.url) as asked:
+            page.click("#passkey-login")
+        page.wait_for_url(ORIGIN + "/", timeout=15000)
+        check("…and the main button asks with it", "alice", json.loads(asked.value.post_data)["user"])
+        page.evaluate("window.localStorage.clear()")
+
         print("=== fallback sign-in (password + code)")
         context.clear_cookies()
         page.goto(ORIGIN + "/__gate/login.php")
-        page.click("summary")
+        page.click("details:has(#fallback-login) > summary")
         # One name field, the one password managers read: it takes the gate's suffix when the person leaves it.
         check("sign-in: one name field, for the person and for password managers", ("username", 0),
               (page.get_attribute("#fallback-login input[name=user]", "autocomplete"), page.locator("#fallback-login .for-password-manager").count()))
@@ -383,6 +402,14 @@ def rate_limits():
     check("a name that does not exist gets the same answers as one that does", patterns["alice"], patterns["nobody"])
     check("…five refusals, then 429", [403] * 5 + [429] * 2, patterns["nobody"])
     reset()
+
+    def named(body):
+        data = json.loads(request("POST", "/__gate/api.php?action=login-options", headers, json.dumps(body))[2])
+        return [c["id"] for c in data["options"]["publicKey"].get("allowCredentials") or []]
+    known, unknown, again, other = named({"user": "alice"}), named({"user": "nobody"}), named({"user": "nobody"}), named({"user": "nobody2"})
+    check("passkey by name: the person's passkey is named; a name that does not exist gets one too, always the same, its own",
+          (1, 1, True, True, True), (len(known), len(unknown), unknown == again, unknown != other, known != unknown))
+    check("no name, or not a name: no passkey named", ([], []), (named({}), named({"user": "../x"})))
     statuses = [request("POST", "/__gate/api.php?action=fallback-login", headers,
                         json.dumps({"user": f"nobody{i}", "password": "x", "code": "000000"}))[0] for i in range(11)]
     check("IP blocked after 10 failures", 429, statuses[-1])

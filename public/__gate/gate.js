@@ -34,8 +34,9 @@ const webAuthnError = (error) => error.name === 'NotAllowedError'
   ? t('Cancelled, or no passkey for this site on this device.')
   : error.message;
 
-async function passkeyLogin(next, token = '', fallback = false) {
-  const { ceremony, options } = await api('login-options');
+// user: a name to ask the passkey with, for a device that finds its passkey only when the site names the person.
+async function passkeyLogin(next, token = '', fallback = false, user = '') {
+  const { ceremony, options } = await api('login-options', { token, user });
   const publicKey = options.publicKey;
   publicKey.challenge = toBuffer(publicKey.challenge);
   (publicKey.allowCredentials || []).forEach((c) => { c.id = toBuffer(c.id); });
@@ -86,26 +87,43 @@ function onLoginPage() {
     logout.addEventListener('click', () => api('logout').then(() => window.location.reload(), (e) => message(e.message)));
     return;
   }
-  document.getElementById('passkey-login').addEventListener('click', () => {
+  // A name that worked on this device is kept on it (this browser only), so that the main button works next time.
+  const named = document.getElementById('passkey-named');
+  const nameField = named.querySelector('input[name=user]');
+  const kept = (name) => {
+    try {
+      if (name !== undefined) window.localStorage.setItem('gate-passkey-user', name);
+      return window.localStorage.getItem('gate-passkey-user') || '';
+    } catch (e) { return ''; }   // storage refused (private window, settings): the name is typed each time
+  };
+  const withPasskey = (name) => {
     message(t('Waiting for your passkey…'), false);
-    // No backup method yet: this page again, which now says so and offers it above « Continue ». Nobody finds the
-    // offer otherwise: a sign-in leads straight to the application.
-    passkeyLogin(next).then((data) => (data.backup === false ? window.location.reload() : go(data)),
-      (e) => message(webAuthnError(e)));
+    passkeyLogin(next, '', false, name).then((data) => {
+      if (name) kept(name);
+      // No backup method yet: this page again, which now says so and offers it above « Continue ». Nobody finds the
+      // offer otherwise: a sign-in leads straight to the application.
+      if (data.backup === false) window.location.reload(); else go(data);
+    }, (e) => { message(webAuthnError(e)); named.open = true; });
+  };
+  nameField.value = kept();
+  document.getElementById('passkey-login').addEventListener('click', () => withPasskey(kept()));
+  named.querySelector('form').addEventListener('submit', (event) => {
+    event.preventDefault();
+    withPasskey(plainName(nameField.value));
   });
   const fallback = document.getElementById('fallback-login');
   const user = fallback.elements.user;
   // « alice » becomes « alice (gate) » as the person leaves the field, before the browser's password manager reads it
   // (capture phase): it then fills the gate's password, where the bare name would bring the back office's. Seen in
   // Firefox: with the name kept in a second field out of sight, it offered nothing here.
-  const named = () => { const name = plainName(user.value); if (name) user.value = managerName(name); };
-  user.addEventListener('change', named, true);
-  user.addEventListener('blur', named, true);
+  const suffixed = () => { const name = plainName(user.value); if (name) user.value = managerName(name); };
+  user.addEventListener('change', suffixed, true);
+  user.addEventListener('blur', suffixed, true);
   // Opening or closing the other method: the message left by a passkey attempt must not read as an answer to this form.
   fallback.closest('details').addEventListener('toggle', () => { message('', false); });
   fallback.addEventListener('submit', (event) => {
     event.preventDefault();
-    named();   // what the password manager saves is under the name with its suffix
+    suffixed();   // what the password manager saves is under the name with its suffix
     const form = new FormData(event.target);
     api('fallback-login', {
       user: plainName(form.get('user')), password: form.get('password'), code: form.get('code'), next,
