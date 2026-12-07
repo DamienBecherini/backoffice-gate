@@ -29,8 +29,8 @@ it: whoever opens it first creates the passkey.
    - If the page says this device already has a passkey for this account, confirm with it: the rest is the same.
 3. **Backup method (recommended)**, in case you lose this device: scan the QR code with your authenticator app, choose
    a password of 12 characters at least, then type the six-digit code the app shows. You have 30 minutes, and a typo
-   can be corrected without starting over. You can also skip this step and do it later: once signed in, the sign-in
-   page offers "Set up a backup method" and asks for your passkey once more.
+   can be corrected without starting over. You can also skip this step and do it later: as long as you have none,
+   the sign-in page offers "Set up a backup method" after each sign-in, and asks for your passkey once more.
    - If your browser offers to save this password, it files it under "[user name] (gate)". If it offers instead to
      update the password of the back office itself (WordPress, for example), decline: they are two different
      passwords.

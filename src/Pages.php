@@ -64,7 +64,8 @@ final class Pages
         if (isset((new Users($this->config))->find($user)['totp_secret'])) {
             return '';
         }
-        return '<p><a href="/__gate/enroll.php#backup">' . $this->t('Set up a backup method (password and code)') . '</a></p>';
+        return '<p>' . $this->t('You have no backup method: if you lose this device, you will need a new link.') . '<br>'
+            . '<a href="/__gate/enroll.php#backup">' . $this->t('Set up a backup method (password and code)') . '</a></p>';
     }
 
     public function enroll(): never
@@ -92,7 +93,7 @@ final class Pages
                     <button>{$this->t('Save the backup method')}</button>
                 </form>
                 <p><a href="/">{$this->t('Skip and continue')}</a></p>
-                <p class="small">{$this->t('You can set it up later from the sign-in page, while signed in.')}</p>
+                <p class="small">{$this->t('You can set it up later: the sign-in page offers it after each sign-in.')}</p>
             </section>
             <section id="step-done" hidden>
                 <p><strong>{$this->t('All set.')}</strong></p>

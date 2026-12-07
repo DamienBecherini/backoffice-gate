@@ -87,7 +87,10 @@ function onLoginPage() {
   }
   document.getElementById('passkey-login').addEventListener('click', () => {
     message(t('Waiting for your passkey…'), false);
-    passkeyLogin(next).then(go, (e) => message(webAuthnError(e)));
+    // No backup method yet: this page again, which now says so and offers it above « Continue ». Nobody finds the
+    // offer otherwise: a sign-in leads straight to the application.
+    passkeyLogin(next).then((data) => (data.backup === false ? window.location.reload() : go(data)),
+      (e) => message(webAuthnError(e)));
   });
   const fallback = document.getElementById('fallback-login');
   const user = fallback.elements.user;

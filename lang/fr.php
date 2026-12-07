@@ -35,7 +35,8 @@ return [
     'All set.' => 'C’est prêt.',
     'To add a backup method, confirm with your passkey first.' => 'Pour ajouter une méthode de secours, confirmez d’abord avec votre clé d’accès.',
     'Confirm with my passkey' => 'Confirmer avec ma clé d’accès',
-    'You can set it up later from the sign-in page, while signed in.' => 'Vous pourrez la configurer plus tard depuis la page de connexion, une fois connecté.',
+    'You can set it up later: the sign-in page offers it after each sign-in.' => 'Vous pourrez la configurer plus tard : la page de connexion la propose après chaque connexion.',
+    'You have no backup method: if you lose this device, you will need a new link.' => 'Vous n’avez pas de méthode de secours : si vous perdez cet appareil, il vous faudra un nouveau lien.',
     'Set up a backup method (password and code)' => 'Ajouter une méthode de secours (mot de passe et code)',
 
     // gate.js

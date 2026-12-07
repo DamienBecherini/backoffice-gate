@@ -148,7 +148,9 @@ final class Api
             $this->log->write('enrollment-existing-passkey', $name);
         }
         $this->signIn($name, 'login-passkey');
-        Http::json(['ok' => true, 'next' => Paths::safeNext($body['next'] ?? '/')]
+        // 'backup': whether the person has a backup method. Without one, the sign-in page shows itself again, to offer it.
+        Http::json(['ok' => true, 'next' => Paths::safeNext($body['next'] ?? '/'),
+            'backup' => isset($this->users->find($name)['totp_secret'])]
             + (($body['fallback'] ?? false) === true ? $this->fallbackOffer($name) : []));
     }
 

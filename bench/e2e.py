@@ -251,6 +251,14 @@ def browser_flows(enroll_path):
         check("#backup with a backup method already: nothing to replace it with", False, page.is_visible("#step-fallback"))
         check("removed from the command line", True, "removed" in php("php", GATE, "fallback:remove", "alice", f"--data={DATA}"))
         check("…which ends the sessions", 302, request("GET", "/", api)[0])
+        page.goto(ORIGIN + "/__gate/login.php?next=/plugin/direct.php")
+        page.click("#passkey-login")
+        page.wait_for_selector("#logout", timeout=15000)
+        check("passkey sign-in without a backup method: the sign-in page again, with the offer and the way on",
+              (f"{ORIGIN}/__gate/login.php?next=/plugin/direct.php", True, "/plugin/direct.php"),
+              (page.url, page.is_visible('a[href="/__gate/enroll.php#backup"]'), page.get_attribute("a.button", "href")))
+        page.click("#logout")
+        page.wait_for_selector("#passkey-login")
         page.goto("about:blank")
         page.goto(ORIGIN + "/__gate/enroll.php#backup")
         page.wait_for_selector("#step-confirm", state="visible", timeout=10000)

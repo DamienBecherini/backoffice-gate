@@ -32,8 +32,9 @@ transférez à personne : la première personne qui l'ouvre crée la clé.
 3. **Méthode de secours (recommandée)**, au cas où vous perdriez cet appareil : scannez le QR code avec votre
    application d'authentification, choisissez un mot de passe d'au moins 12 caractères, puis saisissez le code à six
    chiffres affiché par l'application. Vous avez 30 minutes, et une faute de frappe se corrige sans tout recommencer.
-   Vous pouvez aussi passer cette étape et la faire plus tard : une fois connecté, la page de connexion propose
-   « Ajouter une méthode de secours » et vous demande encore une fois votre clé d'accès.
+   Vous pouvez aussi passer cette étape et la faire plus tard : tant que vous n'en avez pas, la page de connexion
+   propose « Ajouter une méthode de secours » après chaque connexion, et vous demande encore une fois votre clé
+   d'accès.
    - Si votre navigateur propose d'enregistrer ce mot de passe, il le range sous « [identifiant] (barrière) ». S'il
      propose à la place de mettre à jour le mot de passe du back-office lui-même (WordPress, par exemple), refusez :
      ce sont deux mots de passe différents.
