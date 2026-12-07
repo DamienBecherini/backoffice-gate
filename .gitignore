@@ -1,6 +1,3 @@
-# Written by poc/install.php
-poc/site/.user.ini
-poc/site/.htaccess
 /vendor/
 .phpunit.result.cache
 __pycache__/

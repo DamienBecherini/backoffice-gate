@@ -1,6 +1,6 @@
 # o2switch
 
-French shared host (cPanel, CloudLinux). Tested on 05/12/2026 with the proof of concept (`poc/`), on a test subdomain of
+French shared host (cPanel, CloudLinux). Tested on 05/12/2026 with the proof of concept (a first version, no longer in the repository), on a test subdomain of
 a regular account.
 
 ## What the host runs
