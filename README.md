@@ -45,4 +45,5 @@ All commands: `bin/gate help`.
 | Integrity cron (`bin/gate cron`), host check (`bin/gate doctor`) | written; tested on both benches and on o2switch |
 
 Design: [`docs/architecture.md`](docs/architecture.md). Threat model: [`docs/threat-model.md`](docs/threat-model.md).
+Leads that are not planned: [`docs/ideas.md`](docs/ideas.md).
 Hosts: [`docs/hosts/`](docs/hosts/). Reporting a vulnerability: [`SECURITY.md`](SECURITY.md). Licence: MIT.
