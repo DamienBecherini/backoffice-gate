@@ -206,16 +206,18 @@ def browser_flows(enroll_path):
         context.clear_cookies()
         page.goto(ORIGIN + "/__gate/login.php")
         page.click("summary")
-        # A password manager fills its own field: the name shown follows, without the suffix.
-        page.evaluate("""() => { const f = document.querySelector('#fallback-login .for-password-manager');
-            f.value = 'alice (gate)'; f.dispatchEvent(new Event('input', { bubbles: true })); }""")
-        check("name filled by a password manager: shown without its suffix", "alice", page.input_value("#fallback-login input[name=user]"))
-        # Typed by hand, or filled in the visible field with its suffix: same result.
+        # One name field, the one password managers read: it takes the gate's suffix when the person leaves it.
+        check("sign-in: one name field, for the person and for password managers", ("username", 0),
+              (page.get_attribute("#fallback-login input[name=user]", "autocomplete"), page.locator("#fallback-login .for-password-manager").count()))
+        page.click("#fallback-login input[name=user]")
+        page.keyboard.type("alice")
+        page.keyboard.press("Tab")
+        check("name typed, field left: the name password managers file the gate's password under", "alice (gate)",
+              page.input_value("#fallback-login input[name=user]"))
         page.fill("#fallback-login input[name=user]", "alice (gate)")
-        check("sign-in: the name for password managers follows what is typed", "alice (gate)",
-              page.input_value("#fallback-login .for-password-manager"))
-        check("the field for password managers is not sent and not in the tab order", (None, "-1"),
-              (page.get_attribute("#fallback-login .for-password-manager", "name"), page.get_attribute("#fallback-login .for-password-manager", "tabindex")))
+        page.keyboard.press("Tab")
+        check("name already with its suffix (filled by a password manager): left as it is", "alice (gate)",
+              page.input_value("#fallback-login input[name=user]"))
         page.fill("#fallback-login input[name=password]", PASSWORD)
         page.fill("#fallback-login input[name=code]", setup_code)
         page.click("#fallback-login button")

@@ -47,8 +47,7 @@ final class Pages
             <details>
                 <summary>{$this->t('Other method: password and code')}</summary>
                 <form id="fallback-login">
-                    <label>{$this->t('User name')} <input name="user" autocomplete="off" autocapitalize="none" spellcheck="false" required></label>
-                    <input class="for-password-manager" type="text" autocomplete="username" tabindex="-1" aria-hidden="true">
+                    <label>{$this->t('User name')} <input name="user" autocomplete="username" autocapitalize="none" spellcheck="false" required></label>
                     <label>{$this->t('Password')} <input name="password" type="password" autocomplete="current-password" required></label>
                     <label>{$this->t('Code from the authenticator app')} <input name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required></label>
                     <button>{$this->t('Sign in')}</button>

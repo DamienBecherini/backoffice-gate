@@ -67,7 +67,8 @@ async function passkeyCreate(token, label) {
 
 // Password managers file what they save under the address and the user name. The back office behind the gate signs
 // people in on the same address, often under the same name: the browser would then replace one password with the
-// other. So managers read the name from a field of their own, out of sight: « alice (gate) ».
+// other. So managers get the name with a suffix, « alice (gate) »: when the backup method is set up, from a field of
+// their own, out of sight; at sign-in, in the name field itself, which takes the suffix when the person leaves it.
 const managerPattern = (document.body.dataset.manager || ':name').split(':name');
 const managerName = (user) => (user ? managerPattern[0] + user + managerPattern[1] : '');
 const plainName = (value) => {
@@ -94,19 +95,18 @@ function onLoginPage() {
   });
   const fallback = document.getElementById('fallback-login');
   const user = fallback.elements.user;
-  const forManager = fallback.querySelector('.for-password-manager');
-  user.addEventListener('input', () => { forManager.value = managerName(plainName(user.value)); });
-  // Filled by the password manager: the name shown follows.
-  const fromManager = () => { if (forManager.value) user.value = plainName(forManager.value); };
-  forManager.addEventListener('input', fromManager);
-  forManager.addEventListener('change', fromManager);
+  // « alice » becomes « alice (gate) » as the person leaves the field, before the browser's password manager reads it
+  // (capture phase): it then fills the gate's password, where the bare name would bring the back office's. Seen in
+  // Firefox: with the name kept in a second field out of sight, it offered nothing here.
+  const named = () => { const name = plainName(user.value); if (name) user.value = managerName(name); };
+  user.addEventListener('change', named, true);
+  user.addEventListener('blur', named, true);
   // Opening or closing the other method: the message left by a passkey attempt must not read as an answer to this form.
-  fallback.closest('details').addEventListener('toggle', () => { message('', false); fromManager(); });
-  fromManager();
+  fallback.closest('details').addEventListener('toggle', () => { message('', false); });
   fallback.addEventListener('submit', (event) => {
     event.preventDefault();
+    named();   // what the password manager saves is under the name with its suffix
     const form = new FormData(event.target);
-    forManager.value = managerName(plainName(form.get('user')));
     api('fallback-login', {
       user: plainName(form.get('user')), password: form.get('password'), code: form.get('code'), next,
     }).then(go, (e) => message(e.message));

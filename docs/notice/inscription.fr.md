@@ -44,7 +44,8 @@ transférez à personne : la première personne qui l'ouvre crée la clé.
 
 - Pour entrer : [adresse du back-office], puis « Se connecter avec une clé d'accès ».
 - Sans votre appareil : « Autre méthode : mot de passe et code », avec votre identifiant ([identifiant]), votre mot
-  de passe et le code du moment.
+  de passe et le code du moment. Le champ affiche ensuite « [identifiant] (barrière) » : c'est normal, c'est le nom
+  sous lequel votre navigateur range ce mot de passe.
 - La connexion dure 12 heures au plus ; « Se déconnecter » la termine.
 
 ## À savoir

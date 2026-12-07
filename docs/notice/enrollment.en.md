@@ -40,7 +40,8 @@ it: whoever opens it first creates the passkey.
 
 - To enter: [back office address], then "Sign in with a passkey".
 - Without your device: "Other method: password and code", with your user name ([user name]), your password and the
-  current code.
+  current code. The field then shows "[user name] (gate)": that is expected, it is the name your browser files this
+  password under.
 - A session lasts 12 hours at most; "Sign out" ends it.
 
 ## Good to know
