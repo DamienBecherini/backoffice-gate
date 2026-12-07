@@ -32,6 +32,21 @@ front controller, WordPress sign-in and Site Health in a browser, sign-out, the 
 block restored, `bin/gate doctor` and `bin/gate cron` (wp-config.php line and `WP_CACHE` reported, `advanced-cache.php`
 set aside), a token on the REST API, `wp-cron.php` from the command line.
 
+Firefox's password manager on the sign-in page, with two logins saved for the site (the back office's and the gate's
+backup password): a real Firefox in a container (Selenium's image, more than 1 GB), driven with privileged scripts to
+save the logins in its own store and to read its list of suggestions. After `bench/e2e.py`, which leaves the bench up:
+
+```bash
+python3 -m venv ~/.venvs/gate-ff && ~/.venvs/gate-ff/bin/pip install selenium   # once
+bash bench/firefox/start.sh
+~/.venvs/gate-ff/bin/python bench/firefox/logins.py
+docker rm -f gate-ff
+```
+
+It checks that Firefox lists both logins in the name field and fills the gate's password, not the back office's, for
+the name typed. Not checked there: what Firefox offers to save, and Chrome (its password manager is not in Chromium's
+automation): by hand.
+
 Unit tests:
 
 ```bash

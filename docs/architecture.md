@@ -218,8 +218,9 @@ lacks them: o2switch has no sodium and passkeys work).
   suffix, « alice (gate) ». Where the backup method is set up, a field for them only holds it (`autocomplete="username"`,
   out of sight, not sent). At sign-in the name field itself takes the suffix when the person leaves it, before the
   browser reads it: Firefox then lists both logins in that field and fills the gate's password for the name typed
-  (with the suffixed name in a second field out of sight, it offered nothing: tried in Firefox 160 with two saved
-  logins). The server never sees the suffix. Chrome and other managers: to be checked by hand.
+  (with the suffixed name in a second field out of sight, it offered nothing in the name field and filled no name).
+  Checked with a real Firefox and two saved logins: `bench/firefox/`. The server never sees the suffix. What a browser
+  offers to save, and Chrome and other managers: to be checked by hand.
 - **Pages**: strict Content-Security-Policy (scripts and styles from the gate only), no framing, no referrer, no cache.
 - **Log**: `<data>/gate.log`, one line per event (sign-in, failure, enrollment, sign-out), addresses as a keyed hash;
   past 1 MiB it becomes `gate.log.1` and a new one starts.
