@@ -1,4 +1,4 @@
-# backoffice-gate (working name)
+# backoffice-gate
 
 > **Work in progress — not ready for production.** It works end to end on the test bench; it has not been reviewed
 > or used on a real site yet.
