@@ -79,6 +79,12 @@ final class Config
         return $this->dataDir . '/passes';
     }
 
+    /** WordPress checking its own home page after an update (Loopbacks). */
+    public function loopbacksDir(): string
+    {
+        return $this->dataDir . '/loopbacks';
+    }
+
     /** Key for what is stored hashed but could be guessed back (IP addresses); written by the installer. */
     public function secret(): string
     {

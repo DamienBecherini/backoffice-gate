@@ -92,6 +92,27 @@ final class Installer
         $sessions = $config->sessionsDir();
         $passCookie = preg_quote($config->passCookieName(), '/');
         $passes = $config->passesDir();
+        // WordPress loading its own home page after an update (Loopbacks): GET of /, from this server, with the two
+        // parameters and nothing else, and a file named after the SHA-1 of the key.
+        $loopbackRules = [];
+        $loopbackExpressions = [];
+        if ($config->get('profile') === 'wordpress') {
+            $loopback = "%{QUERY_STRING} =~ /^wp_scrape_key=([a-f0-9]{32})&wp_scrape_nonce=[0-9]{1,20}\$/"
+                . " && -f '{$config->loopbacksDir()}/' . sha1(\$1)";
+            $loopbackRules = [
+                '# WordPress checking its own home page after an update (wp_scrape_key, written by the must-use plugin for',
+                '# 30 seconds): from this server, GET of the home page, with these two parameters only.',
+                'RewriteCond %{REQUEST_METHOD} =GET',
+                'RewriteCond %{REQUEST_URI} =/',
+                // Apache expressions have no SERVER_ADDR: the two addresses are compared by a back-reference.
+                'RewriteCond %{REMOTE_ADDR}#%{SERVER_ADDR} ^([^#]+)#\1$',
+                "RewriteCond expr \"$loopback\"",
+                'RewriteRule ^ - [E=GATE_OK:1]',
+            ];
+            // Without the address (expressions cannot read it): this section is for directories that drop the rules
+            // above, and the home page is not one; the rules and lock 2 check the address.
+            $loopbackExpressions[] = "!(%{REQUEST_METHOD} == 'GET' && %{REQUEST_URI} == '/' && $loopback)";
+        }
         $protect = self::regex((array) $config->get('protect'));
         $public = self::regex((array) $config->get('public'));
         $tokenRules = [];
@@ -125,6 +146,7 @@ final class Installer
             "reqenv('REDIRECT_GATE_OK') != '1'",
             "!(%{HTTP_COOKIE} =~ /(?:^|;\\s*)$cookie=([a-f0-9]{64})(?:;|\$)/ && -f '$sessions/' . sha1(\$1))",
             "!(%{HTTP_COOKIE} =~ /(?:^|;\\s*)$passCookie=([a-f0-9]{64})(?:;|\$)/ && -f '$passes/' . sha1(\$1))",
+            ...$loopbackExpressions,
             ...$tokenExpressions,
         ]);
         return implode("\n", [
@@ -145,6 +167,7 @@ final class Installer
             '# same test on its own cookie and directory.',
             "RewriteCond expr \"%{HTTP_COOKIE} =~ /(?:^|;\\s*)$passCookie=([a-f0-9]{64})(?:;|\$)/ && -f '$passes/' . sha1(\$1)\"",
             'RewriteRule ^ - [E=GATE_OK:1]',
+            ...$loopbackRules,
             '# A request already let through and sent on internally by the application (front controller: index.php).',
             'RewriteCond %{ENV:REDIRECT_GATE_OK} =1',
             'RewriteRule ^ - [E=GATE_OK:1]',
@@ -216,7 +239,7 @@ final class Installer
             throw new \InvalidArgumentException('the data directory must be outside the document root');
         }
         chmod($data, 0711);
-        foreach (['sessions' => 0711, 'passes' => 0711, 'tokens' => 0711, 'ceremonies' => 0700] as $dir => $mode) {
+        foreach (['sessions' => 0711, 'passes' => 0711, 'loopbacks' => 0711, 'tokens' => 0711, 'ceremonies' => 0700] as $dir => $mode) {
             if (!is_dir("$data/$dir")) {
                 mkdir("$data/$dir", $mode);
             }

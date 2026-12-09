@@ -14,7 +14,9 @@ hosting** (cPanel, o2switch…), with no third party such as Cloudflare Access a
   sent in an `X-Gate-Token` header; only their SHA-1 is stored.
 - **« Connect a service »** (WordPress admin bar): a plugin that connects to Google Drive, Dropbox… gets its
   authorization back from the service's site, which the gate would refuse; a pass of 10 minutes, for the person who
-  clicked only, lets it through.
+  clicked only, lets it through (in Chrome as well as Firefox).
+- WordPress can still check its own home page after a background update and roll back a plugin that breaks it: that
+  one request, from the server itself, with the key WordPress just set, gets through.
 
 The gate knows nothing about the applications it protects: an application is described by a **profile** (protected
 paths, public paths, machine access).
@@ -34,7 +36,7 @@ Lost device: `bin/gate passkey:list <name>`, then `passkey:remove <name> <number
 and the backup method removed, new link). Backup method to set again: `fallback:remove <name>`; it is never replaced
 from the web.
 
-Then a cron job every 5 minutes: `bin/gate cron --data=<data directory>` (expired sessions, passes and tokens, `.htaccess`
+Then a cron job every 5 minutes: `bin/gate cron --data=<data directory>` (expired sessions, passes, loopback checks and tokens, `.htaccess`
 block restored if needed); WordPress also needs `php <web root>/wp-cron.php`. Check a host: `bin/gate doctor`.
 All commands: `bin/gate help`.
 

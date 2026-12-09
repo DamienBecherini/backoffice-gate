@@ -137,10 +137,33 @@ cookie expires, `bin/gate cron` deletes the file). Opening and closing are logge
 gate stays closed to everybody else: during those minutes, requests from other sites get through **for that person
 only**, as they would without the gate; WordPress's own checks (nonces, its sign-in) still apply.
 
-Not covered: requests without a browser (WordPress checking its own site after a plugin update, `wp_scrape_key`).
+The pass is not enough in Chrome: WordPress's own cookies have no `SameSite` attribute, which Chrome treats as `Lax`
+once they are 2 minutes old, so the post from the other site also arrives without them; WordPress asks to sign in and
+the tokens are lost all the same (Firefox sends them). So a pass that lets through a form from another site
+(`Sec-Fetch-Site: cross-site`, a form body, no file) answers with the same form, posted again at once by a short page of
+the site itself: that second post is same-site, the browser sends every cookie, the session lets it through, and it
+says `Sec-Fetch-Site: same-origin`, so it cannot loop. A browser that does not send `Sec-Fetch-Site` gets the first post
+as it is.
+
 Tested on the bench (`bench/e2e_wordpress.py`): a form posted from another site in Chromium is refused without a pass and
-reaches WordPress with one; closing and signing out end it; locks 1 to 3 with the pass cookie alone, made-up or orphaned
-passes refused.
+reaches WordPress with one, signed in, its fields intact, also with WordPress's cookies made `Lax` as Chrome treats
+them; closing and signing out end it; locks 1 to 3 with the pass cookie alone, made-up or orphaned passes refused.
+
+**WordPress checking its own home page after an update.** After a background update of a plugin or a theme, WordPress
+(6.6 and later) loads its own home page from the server, `/?wp_scrape_key=<key>&wp_scrape_nonce=<nonce>`, and rolls the
+update back if the page reports a fatal error. That request has no browser and no session: the gate sent it to the
+sign-in page, WordPress saw no error, and a plugin that broke the site stayed. WordPress first keeps the pair as a
+transient for 30 seconds (`scrape_key_<key>`); the must-use plugin writes it at that moment for the gate (hook
+`setted_transient`): a file named after the SHA-1 of the key in `<data>/loopbacks/` (0711), holding the SHA-256 of the
+nonce and the end (60 seconds at most), deleted with the transient (`deleted_transient`) or by `bin/gate cron`. Lock 1
+then lets through a GET of `/` with exactly these two parameters, from the server's own address (`REMOTE_ADDR` equal to
+`SERVER_ADDR`, compared by mod_rewrite: Apache expressions have no `SERVER_ADDR`), when that file exists; locks 2 and 3
+check the same and the nonce. WordPress checks the pair itself. After an update the key is the MD5 of the time the update
+started, so it is not secret: what holds is the address (on shared hosting, the same server, not the same account), the
+nonce, the 30 seconds and the one address with nothing else in it. The file editor uses the same check with a random key,
+and sends the person's cookies: its requests already had a session. Tested on the bench (WordPress answers with its
+scraping result; another address, nonce, page, parameter or method refused; lock 2 alone; transient deleted) and on
+o2switch.
 
 **Installation**: `bin/gate install --profile=wordpress …` also writes the `wp-config.php` line (first, checked with
 `php -l` before writing; the original is copied to the data directory, never next to it), the two constants, and the
@@ -260,6 +283,7 @@ Outside the web root, mode `0711`:
 | `users.json` | people, passkeys (public keys), password hashes, TOTP secrets, pending enrollments (hashed) | 0600 |
 | `sessions/` | one file per session, named after the SHA-1 of the cookie | 0711 dir, 0600 files |
 | `passes/` | one file per open pass (a few minutes, for a service that posts back from another site), named after the SHA-1 of its cookie | 0711 dir, 0600 files |
+| `loopbacks/` | WordPress: one file per key WordPress keeps to check its own home page after an update (30 seconds), named after the SHA-1 of the key | 0711 dir, 0600 files |
 | `tokens/` | one file per token, named after the SHA-1 of the token | 0711 dir, 0600 files |
 | `install.json` | the document root, so the `token:*` commands can rewrite the `.htaccess` block | 0600 |
 | `ceremonies/` | pending challenges | 0700 |

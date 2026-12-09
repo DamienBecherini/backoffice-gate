@@ -9,6 +9,7 @@ signs out of the gate, the page cache set aside, the .htaccess block restored, a
 the command line.
 """
 
+import hashlib
 import http.client
 import pathlib
 import re
@@ -81,6 +82,15 @@ def request(method, path, headers=None, body=None):
 
 def status(method, path, headers=None):
     return request(method, path, headers)[0]
+
+
+def from_server(path, method="GET"):
+    """A request from the web server's own address, as WordPress loading its own site: (status, body)."""
+    raw = compose("exec", "-T", "web", "bash", "-c",
+                  f"exec 3<>/dev/tcp/127.0.0.1/80 && printf '{method} {path} HTTP/1.0\\r\\nHost: {HOST}:{PORT}\\r\\n"
+                  "Content-Length: 0\\r\\n\\r\\n' >&3 && cat <&3")
+    head, _, body = raw.replace("\r\n", "\n").partition("\n\n")   # text mode may already have turned \r\n into \n
+    return int(head.split()[1]), body
 
 
 def new_session():
@@ -234,15 +244,23 @@ def cross_site_pass(context, page):
     pass (the session cookie is SameSite=Lax), let through while one is open."""
     print("=== browser: « Connect a service » (a pass for a form another site posts to the admin)")
     other = "http://other-site.test"
-    form = (f'<form method="post" action="{ORIGIN}/wp-admin/admin.php?page=bench&action=finish_auth&auth_id=x">'
-            '<input name="refresh_token" value="t"></form><script>document.forms[0].submit()</script>')
+    # What the service's callback sees: who WordPress thinks is signed in, and the token posted.
+    sh(f"cat > {ROOT}/wp-content/mu-plugins/bench-callback.php <<'EOF'\n<?php\n"
+       "$f = static function (): void { header('Content-Type: text/plain'); echo 'callback user=' . (wp_get_current_user()->user_login ?: '-')"
+       " . ' token=' . wp_unslash($_POST['refresh_token'] ?? '-') . ' method=' . $_SERVER['REQUEST_METHOD']; exit; };\n"
+       "add_action('admin_post_bench_callback', $f);\nadd_action('admin_post_nopriv_bench_callback', $f);\nEOF")
+    form = (f'<form method="post" action="{ORIGIN}/wp-admin/admin-post.php?action=bench_callback&auth_id=x">'
+            '<input name="refresh_token" value="t&quot;&lt;é"></form><script>document.forms[0].submit()</script>')
     context.route(other + "/**", lambda route: route.fulfill(status=200, content_type="text/html", body=form))
 
     def post_from_other_site():
         page.goto(other + "/callback")
         page.wait_for_url(lambda url: not url.startswith(other), timeout=20000)
         page.wait_for_load_state("load")
-        return page.url
+        if "callback user=" not in page.content():
+            return page.url
+        page.wait_for_function("document.body.innerText.includes('callback user=')", timeout=20000)
+        return page.url + " " + page.inner_text("body")
 
     check("without a pass: the gate takes the post from another site to its sign-in page", True,
           "/__gate/login.php" in post_from_other_site())
@@ -255,7 +273,13 @@ def cross_site_pass(context, page):
     check("admin bar says it is open", True, "Service connection open" in page.inner_text("#wp-admin-bar-backoffice-gate-pass"))
     check("notice says until when", True, "Service connection open until" in page.content())
     check("logged", True, "pass-opened user=alice" in gate_log())
-    check("with a pass: the post from another site reaches WordPress", True, "/__gate/" not in post_from_other_site())
+    expected = 'callback user=admin token=t"<é method=POST'
+    got = post_from_other_site()
+    check("with a pass: the post from another site reaches WordPress, signed in, with its token", expected, expected if expected in got else got)
+    # Chrome treats WordPress's cookies (no SameSite attribute) as Lax once they are 2 minutes old: like this.
+    context.add_cookies([{**c, "sameSite": "Lax"} for c in context.cookies() if c["name"].startswith("wordpress_")])
+    got = post_from_other_site()
+    check("…and as in Chrome, WordPress's cookies being Lax: still signed in, token kept", expected, expected if expected in got else got)
     page.goto(ORIGIN + "/wp-admin/")
     page.goto(page.get_attribute("#wp-admin-bar-backoffice-gate-pass-close > a", "href"))   # in a menu shown on hover
     page.wait_for_load_state("load")
@@ -278,6 +302,16 @@ def passes_without_browser():
                                 {**only_pass, "Content-Type": "application/x-www-form-urlencoded"}, "a=b")
     check("POST to the admin with the pass alone: WordPress answers (its own sign-in), not the gate", (302, False),
           (s, location.startswith("/__gate/")))
+    form = {**only_pass, "Content-Type": "application/x-www-form-urlencoded", "Sec-Fetch-Site": "cross-site"}
+    s, _, body, headers = request("POST", "/wp-admin/admin.php?page=x&action=y", form, "a%5Bb%5D=1&t=%22%3E%3Cscript%3E")
+    check("a form from another site: posted again from here, fields kept and escaped, not kept by a cache", (200, True, True, True, True),
+          (s, '<form method="post" action="/wp-admin/admin.php?page=x&amp;action=y">' in body,
+           '<input type="hidden" name="a[b]" value="1">' in body,
+           '<input type="hidden" name="t" value="&quot;&gt;&lt;script&gt;">' in body, "no-" in headers.get("Cache-Control", "")))
+    check("…not a JSON body (nothing to post again)", 302,
+          status("POST", "/wp-admin/admin.php?page=x", {**form, "Content-Type": "application/json"}))
+    check("…not from this site (the second post: no loop)", 302,
+          status("POST", "/wp-admin/admin.php?page=x", {**form, "Sec-Fetch-Site": "same-origin"}))
     check("a pass cookie under the session's name is not a session", 302, status("GET", "/wp-login.php", {"Cookie": "gate=" + made}))
     check("a session cookie under the pass's name is not a pass", 302, status("GET", "/wp-login.php", {"Cookie": "gate-x=" + new_session()}))
     check("a made-up pass", 302, status("GET", "/wp-login.php", {"Cookie": "gate-x=" + secrets.token_hex(32)}))
@@ -291,6 +325,30 @@ def passes_without_browser():
        f"$s = new BackofficeGate\\Sessions($c); (new BackofficeGate\\Passes($c, $s))->open(\"{session}\"); $s->destroy(\"{session}\");'")
     php("php", GATE, "cron", f"--data={DATA}", check_rc=False)
     check("cron deletes an orphaned pass nobody used", "", sh(f"ls {DATA}/passes").strip())
+
+
+def loopback_after_update():
+    """After a background update WordPress loads its own home page with wp_scrape_key and wp_scrape_nonce, and rolls
+    the update back if the page reports a fatal error (WP_Automatic_Updater::has_fatal_error)."""
+    print("=== WordPress checking its own home page after an update (wp_scrape_key)")
+    nonce = str(int(time.time()))
+    key = hashlib.md5(nonce.encode()).hexdigest()   # what WordPress uses: the MD5 of the time the update started
+    wp("eval", f"set_transient('scrape_key_{key}', '{nonce}', 30);")
+    check("the must-use plugin wrote the key for the gate", hashlib.sha1(key.encode()).hexdigest(), sh(f"ls {DATA}/loopbacks").strip())
+    query = f"/?wp_scrape_key={key}&wp_scrape_nonce={nonce}"
+    s, body = from_server(query)
+    check("from the server: WordPress answers and checks the pair itself", (200, True, False),
+          (s, f"wp_scraping_result_start:{key}" in body, "scrape_nonce_failure" in body))
+    check("from another address: refused", 302, status("GET", query))
+    check("another nonce: refused", 302, from_server(f"/?wp_scrape_key={key}&wp_scrape_nonce=1")[0])
+    check("one more parameter: refused", 302, from_server(query + "&rest_route=/wp/v2/users")[0])
+    check("another page: refused", 302, from_server(f"/wp-login.php?wp_scrape_key={key}&wp_scrape_nonce={nonce}")[0])
+    check("a POST: refused", 302, from_server(query, "POST")[0])
+    sh(f"sed -i '/# BEGIN backoffice-gate/,/# END backoffice-gate/d' {ROOT}/.htaccess")
+    check("lock 2 alone: same decision", (200, 302), (from_server(query)[0], from_server(f"/?wp_scrape_key={key}&wp_scrape_nonce=1")[0]))
+    php("php", GATE, "install", "--profile=wordpress", f"--docroot={ROOT}", f"--data={DATA}", f"--origin={ORIGIN}")
+    wp("transient", "delete", f"scrape_key_{key}")
+    check("transient deleted: file gone, refused", ("", 302), (sh(f"ls {DATA}/loopbacks").strip(), from_server(query)[0]))
 
 
 def page_cache_and_htaccess_guards():
@@ -371,6 +429,7 @@ def main():
     lock2_and_lock3_alone()
     cookie = signed_in()
     passes_without_browser()
+    loopback_after_update()
     browser(cookie)
     page_cache_and_htaccess_guards()
     cron_and_doctor()

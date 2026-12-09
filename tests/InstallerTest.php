@@ -61,6 +61,20 @@ final class InstallerTest extends TestCase
         self::assertStringNotContainsString('[L]', str_replace('[R=302,L,QSD]', '', $block), 'a valid session must not stop the rules that follow');
     }
 
+    public function testLoopbackRuleForWordPressOnly(): void
+    {
+        self::assertStringNotContainsString('wp_scrape_key', $this->block(), 'not for other applications');
+        $block = Installer::htaccessBlock(Config::fromArray('/home/u/gate-data', ['origin' => 'https://cms.example.com', 'profile' => 'wordpress']));
+        $loopback = "%{QUERY_STRING} =~ /^wp_scrape_key=([a-f0-9]{32})&wp_scrape_nonce=[0-9]{1,20}\$/"
+            . " && -f '/home/u/gate-data/loopbacks/' . sha1(\$1)";
+        self::assertStringContainsString("RewriteCond %{REQUEST_METHOD} =GET\nRewriteCond %{REQUEST_URI} =/\n"
+            . "RewriteCond %{REMOTE_ADDR}#%{SERVER_ADDR} ^([^#]+)#\\1\$\n"
+            . "RewriteCond expr \"$loopback\"\nRewriteRule ^ - [E=GATE_OK:1]\n", $block);
+        self::assertStringNotContainsString('%{SERVER_ADDR} &&', $block, 'Apache expressions have no SERVER_ADDR: the whole .htaccess would fail');
+        self::assertStringContainsString(" && !(%{REQUEST_METHOD} == 'GET' && %{REQUEST_URI} == '/' && $loopback)\">", $block, 'in the <If> section too');
+        self::assertLessThan(strpos($block, 'R=302'), strpos($block, 'wp_scrape_key'));
+    }
+
     public function testTokenRules(): void
     {
         $key = sha1('bgt_x');

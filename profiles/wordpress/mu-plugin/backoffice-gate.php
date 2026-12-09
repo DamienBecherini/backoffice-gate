@@ -24,6 +24,7 @@ use BackofficeGate\Http;
 use BackofficeGate\I18n;
 use BackofficeGate\Installer;
 use BackofficeGate\Log;
+use BackofficeGate\Loopbacks;
 use BackofficeGate\Passes;
 use BackofficeGate\Paths;
 use BackofficeGate\Sessions;
@@ -47,6 +48,18 @@ final class Plugin
         add_action('admin_post_backoffice_gate_pass', static fn () => self::passAction($config));
         add_action('admin_bar_menu', static fn (\WP_Admin_Bar $bar) => self::passMenu($bar, $config), 90);
         add_action('admin_notices', static fn () => self::passNotice($config));
+        // After an update, WordPress loads its own home page to roll back a plugin that breaks it: the key and nonce
+        // it keeps for 30 seconds are written for the gate too, which then lets that one request through (Loopbacks).
+        add_action('setted_transient', static function ($transient, $value, $expiration) use ($config): void {
+            if (is_string($transient) && str_starts_with($transient, 'scrape_key_') && (is_string($value) || is_int($value))) {
+                (new Loopbacks($config))->open(substr($transient, 11), (string) $value, (int) $expiration);
+            }
+        }, 10, 3);
+        add_action('deleted_transient', static function ($transient) use ($config): void {
+            if (is_string($transient) && str_starts_with($transient, 'scrape_key_')) {
+                (new Loopbacks($config))->close(substr($transient, 11));
+            }
+        });
         add_filter('site_status_tests', static function (array $tests) use ($config): array {
             $tests['direct']['backoffice_gate'] = [
                 'label' => 'backoffice-gate',

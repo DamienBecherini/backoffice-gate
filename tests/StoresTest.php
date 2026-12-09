@@ -7,6 +7,7 @@ namespace BackofficeGate\Tests;
 use BackofficeGate\Ceremonies;
 use BackofficeGate\Config;
 use BackofficeGate\Encoding;
+use BackofficeGate\Loopbacks;
 use BackofficeGate\Passes;
 use BackofficeGate\RateLimiter;
 use BackofficeGate\Sessions;
@@ -197,6 +198,56 @@ final class StoresTest extends TestCase
         foreach (['../config.php', str_repeat('A', 64), '', null] as $id) {
             self::assertNull($passes->get($id));
         }
+    }
+
+    public function testLoopbackLetsThroughWordPressCheckingItselfOnly(): void
+    {
+        $loopbacks = new Loopbacks($this->config);
+        $time = 1765300000;
+        $key = md5((string) $time);   // what WordPress uses after an update
+        self::assertTrue($loopbacks->open($key, (string) $time, 30));
+        self::assertSame(0711, fileperms("{$this->dir}/loopbacks") & 0777);
+        self::assertSame(0600, fileperms("{$this->dir}/loopbacks/" . sha1($key)) & 0777);
+        self::assertStringNotContainsString((string) $time, (string) file_get_contents("{$this->dir}/loopbacks/" . sha1($key)), 'the nonce is stored hashed');
+
+        $request = ['REQUEST_METHOD' => 'GET', 'REMOTE_ADDR' => '109.234.161.178', 'SERVER_ADDR' => '109.234.161.178',
+            'REQUEST_URI' => "/?wp_scrape_key=$key&wp_scrape_nonce=$time", 'QUERY_STRING' => "wp_scrape_key=$key&wp_scrape_nonce=$time"];
+        self::assertTrue($loopbacks->allows($request));
+        self::assertTrue($loopbacks->allows($request), 'WordPress may ask twice with the same key (the file editor does)');
+
+        $refused = [
+            'another nonce' => ['QUERY_STRING' => "wp_scrape_key=$key&wp_scrape_nonce=" . ($time + 1)],
+            'another key' => ['QUERY_STRING' => 'wp_scrape_key=' . md5('x') . "&wp_scrape_nonce=$time"],
+            'one more parameter' => ['QUERY_STRING' => "wp_scrape_key=$key&wp_scrape_nonce=$time&rest_route=/wp/v2/users"],
+            'parameters in another order' => ['QUERY_STRING' => "wp_scrape_nonce=$time&wp_scrape_key=$key"],
+            'from another address' => ['REMOTE_ADDR' => '203.0.113.9'],
+            'no address' => ['REMOTE_ADDR' => '', 'SERVER_ADDR' => ''],
+            'a POST' => ['REQUEST_METHOD' => 'POST'],
+            'another page' => ['REQUEST_URI' => "/wp-admin/?wp_scrape_key=$key&wp_scrape_nonce=$time"],
+        ];
+        foreach ($refused as $what => $change) {
+            self::assertFalse($loopbacks->allows($change + $request), $what);
+        }
+
+        // WordPress deletes the transient once it has its answer.
+        $loopbacks->close($key);
+        self::assertFalse($loopbacks->allows($request));
+
+        // Expiry: never past a minute, whatever the transient says; cron deletes the expired and what is not a key.
+        self::assertTrue($loopbacks->open($key, (string) $time, 86400));
+        $file = "{$this->dir}/loopbacks/" . sha1($key);
+        self::assertLessThanOrEqual(time() + 60, json_decode((string) file_get_contents($file), true)['expires']);
+        file_put_contents($file, json_encode(['nonce' => hash('sha256', (string) $time), 'expires' => time() - 1]));
+        file_put_contents("{$this->dir}/loopbacks/stray", 'x');
+        self::assertTrue($loopbacks->open(md5('other'), '42', 30));
+        self::assertSame(1, $loopbacks->cleanup());
+        self::assertFileDoesNotExist($file);
+        self::assertFileDoesNotExist("{$this->dir}/loopbacks/stray");
+        self::assertFalse($loopbacks->allows($request));
+
+        // Only what WordPress writes: a 32-character hex key and a number.
+        self::assertFalse($loopbacks->open('../config', '1', 30));
+        self::assertFalse($loopbacks->open($key, 'abc', 30));
     }
 
     public function testEnrollmentTokenIsSingleUseAndStoredHashed(): void

@@ -27,9 +27,10 @@ final class Cli
                                                     token for an AI agent or a script (X-Gate-Token header), shown once
           token:list
           token:revoke <name>
-          cron                                      every 5 minutes from the host's cron: delete expired sessions, passes and
-                                                    tokens, check the .htaccess block (restored if needed) and, for
-                                                    WordPress, wp-config.php and the page cache; prints only problems
+          cron                                      every 5 minutes from the host's cron: delete expired sessions, passes,
+                                                    loopback checks and tokens, check the .htaccess block (restored
+                                                    if needed) and, for WordPress, wp-config.php and the page cache;
+                                                    prints only problems
           doctor [--via=<url>]                      check the site on this host with real requests (temporary probes)
 
         TXT;
@@ -147,6 +148,7 @@ final class Cli
                 case 'session:cleanup':
                     $sessions->cleanup();
                     (new Passes($config, $sessions))->cleanup();   // after the sessions: a pass whose session ended goes too
+                    (new Loopbacks($config))->cleanup();
                     $tokens->all();   // deletes expired token files; the block check below then drops their rules
                     $problems = 0;
                     foreach ((new Integrity($config))->run(true) as [$label, $ok, $detail]) {
