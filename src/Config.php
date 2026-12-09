@@ -16,6 +16,7 @@ final class Config
         'protect' => ['/*'],
         'public' => ['/.well-known/*'],
         'enrollment_lifetime' => 259200,   // seconds (72 h)
+        'pass_duration' => 600,            // seconds (10 min): a pass for requests from other sites (Passes)
         'lang' => 'en',                    // texts shown to people: en, or a catalogue in lang/ (fr)
     ];
 
@@ -65,6 +66,17 @@ final class Config
     public function cookieName(): string
     {
         return $this->https() ? '__Host-gate' : 'gate';
+    }
+
+    /** Cookie of a pass (Passes): the session cookie's name and `-x`. Not matched by the session's rule (`=` follows it). */
+    public function passCookieName(): string
+    {
+        return $this->cookieName() . '-x';
+    }
+
+    public function passesDir(): string
+    {
+        return $this->dataDir . '/passes';
     }
 
     /** Key for what is stored hashed but could be guessed back (IP addresses); written by the installer. */

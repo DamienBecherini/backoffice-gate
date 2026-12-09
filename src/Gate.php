@@ -40,8 +40,13 @@ final class Gate
         if (!Paths::isProtected($config, $path)) {
             return;
         }
-        $session = (new Sessions($config))->get($_COOKIE[$config->cookieName()] ?? null);
-        if ($session !== null) {
+        $sessions = new Sessions($config);
+        if ($sessions->get($_COOKIE[$config->cookieName()] ?? null) !== null) {
+            return;
+        }
+        // A pass: the same person, for a request from another site (the session cookie is SameSite=Lax).
+        $pass = $_COOKIE[$config->passCookieName()] ?? null;
+        if ($pass !== null && (new Passes($config, $sessions))->get($pass) !== null) {
             return;
         }
         $token = $_SERVER['HTTP_X_GATE_TOKEN'] ?? null;

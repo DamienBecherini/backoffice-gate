@@ -46,6 +46,12 @@ final class Sessions
         return self::isValidId($id) ? $this->read(self::key($id)) : null;
     }
 
+    /** @return array{key: string, user: string, created: int, expires: int}|null by file name (what a pass refers to) */
+    public function getByKey(string $key): ?array
+    {
+        return preg_match('/\A[a-f0-9]{40}\z/', $key) === 1 ? $this->read($key) : null;
+    }
+
     public function destroy(mixed $id): void
     {
         if (self::isValidId($id)) {

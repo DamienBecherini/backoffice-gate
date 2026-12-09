@@ -47,7 +47,13 @@ final class InstallerTest extends TestCase
         // The decision once more in an <If> section, which a directory's own .htaccess cannot drop.
         self::assertStringContainsString("<If \"%{REQUEST_URI} !~ m#^/__gate/# && %{REQUEST_URI} !~ m#^(?:/\\.well\\-known/.*)\$# && %{REQUEST_URI} =~ m#^(?:/.*)\$#"
             . " && reqenv('REDIRECT_GATE_OK') != '1' && !(%{HTTP_COOKIE} =~ /(?:^|;\\s*)__Host\\-gate=([a-f0-9]{64})(?:;|\$)/"
-            . " && -f '/home/u/gate-data/sessions/' . sha1(\$1))\">\n    RewriteEngine On\n", $block);
+            . " && -f '/home/u/gate-data/sessions/' . sha1(\$1))"
+            . " && !(%{HTTP_COOKIE} =~ /(?:^|;\\s*)__Host\\-gate\\-x=([a-f0-9]{64})(?:;|\$)/"
+            . " && -f '/home/u/gate-data/passes/' . sha1(\$1))\">\n    RewriteEngine On\n", $block);
+        // A pass: its own cookie and directory, in the rules too.
+        self::assertStringContainsString(
+            "RewriteCond expr \"%{HTTP_COOKIE} =~ /(?:^|;\\s*)__Host\\-gate\\-x=([a-f0-9]{64})(?:;|\$)/ && -f '/home/u/gate-data/passes/' . sha1(\$1)\"\nRewriteRule ^ - [E=GATE_OK:1]",
+            $block);
         self::assertStringContainsString("RewriteCond %{REQUEST_URI} [[:cntrl:]]\nRewriteRule ^ - [F]\n", $block);
         self::assertStringContainsString('RewriteRule ^ /__gate/login.php?next=%{REQUEST_URI} [R=302,L,QSD]', $block);
         self::assertStringContainsString("RewriteCond %{ENV:GATE_OK} !=1\nRewriteCond %{ENV:GATE_PUBLIC} !=1\n", $block);

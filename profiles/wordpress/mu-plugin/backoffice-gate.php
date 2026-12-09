@@ -24,6 +24,7 @@ use BackofficeGate\Http;
 use BackofficeGate\I18n;
 use BackofficeGate\Installer;
 use BackofficeGate\Log;
+use BackofficeGate\Passes;
 use BackofficeGate\Paths;
 use BackofficeGate\Sessions;
 
@@ -43,6 +44,9 @@ final class Plugin
         self::guardHtaccess($config);
 
         add_action('wp_logout', static fn () => self::signOut($config));
+        add_action('admin_post_backoffice_gate_pass', static fn () => self::passAction($config));
+        add_action('admin_bar_menu', static fn (\WP_Admin_Bar $bar) => self::passMenu($bar, $config), 90);
+        add_action('admin_notices', static fn () => self::passNotice($config));
         add_filter('site_status_tests', static function (array $tests) use ($config): array {
             $tests['direct']['backoffice_gate'] = [
                 'label' => 'backoffice-gate',
@@ -140,10 +144,107 @@ final class Plugin
         $sessions = new Sessions($config);
         $session = $sessions->get($_COOKIE[$config->cookieName()] ?? null);
         if ($session !== null) {
+            (new Passes($config, $sessions))->close($session['key']);
             $sessions->destroy($_COOKIE[$config->cookieName()]);
             (new Log($config))->write('logout', $session['user'], Http::clientIp());
         }
         Http::clearSessionCookie($config);
+    }
+
+    /*
+     * The pass (src/Passes.php): « Connect a service » in the admin bar opens the gate for a few minutes to requests
+     * from other sites, for the person who clicks only. A plugin that connects to Google, Dropbox… gets its
+     * authorization back (the service's page posts it to the admin, without the session cookie, which is SameSite=Lax).
+     * Administrators only, with a gate session (not a token), behind a WordPress nonce.
+     */
+
+    /** The open pass of this browser's session, if any. */
+    private static function currentPass(Config $config): ?array
+    {
+        $sessions = new Sessions($config);
+        $session = $sessions->get($_COOKIE[$config->cookieName()] ?? null);
+        $passes = new Passes($config, $sessions);
+        return $session !== null ? $passes->ofSession($session['key']) : $passes->get($_COOKIE[$config->passCookieName()] ?? null);
+    }
+
+    private static function passAllowed(Config $config): bool
+    {
+        return function_exists('current_user_can') && current_user_can('manage_options')
+            && (new Sessions($config))->get($_COOKIE[$config->cookieName()] ?? null) !== null;
+    }
+
+    private static function passUrl(string $do): string
+    {
+        $back = esc_url_raw(wp_unslash((string) ($_SERVER['REQUEST_URI'] ?? '')));
+        return wp_nonce_url(add_query_arg(['action' => 'backoffice_gate_pass', 'do' => $do, '_wp_http_referer' => rawurlencode($back)],
+            admin_url('admin-post.php')), 'backoffice_gate_pass');
+    }
+
+    private static function passAction(Config $config): never
+    {
+        $t = self::i18n();
+        if (!current_user_can('manage_options')) {
+            wp_die(esc_html($t->t('Only an administrator can connect a service.')), '', ['response' => 403]);
+        }
+        check_admin_referer('backoffice_gate_pass');
+        $sessions = new Sessions($config);
+        $cookie = $_COOKIE[$config->cookieName()] ?? null;
+        $session = $sessions->get($cookie);
+        if ($session === null) {
+            wp_die(esc_html($t->t('Sign in through the gate first (a token cannot open a pass).')), '', ['response' => 403]);
+        }
+        $passes = new Passes($config, $sessions);
+        if (($_GET['do'] ?? '') === 'close') {
+            $passes->close($session['key']);
+            Http::clearPassCookie($config);
+            (new Log($config))->write('pass-closed', $session['user'], Http::clientIp());
+            $done = 'closed';
+        } else {
+            $pass = $passes->open($cookie);
+            Http::setPassCookie($config, $pass['id'], $pass['expires']);
+            (new Log($config))->write('pass-opened', $session['user'], Http::clientIp());
+            $done = 'opened';
+        }
+        wp_safe_redirect(add_query_arg('gate-pass', $done, wp_get_referer() ?: admin_url()));
+        exit;
+    }
+
+    private static function passMenu(\WP_Admin_Bar $bar, Config $config): void
+    {
+        if (!self::passAllowed($config)) {
+            return;
+        }
+        $t = self::i18n();
+        $pass = self::currentPass($config);
+        $help = $t->t('For a plugin that connects to an outside service (Google Drive, Dropbox, a Google mail account…): the service sends its authorization back from its own site, which the gate refuses. Opens the gate to that for :n minutes, for you only.',
+            [':n' => (int) ceil((int) $config->get('pass_duration') / 60)]);
+        if ($pass === null) {
+            $bar->add_node(['id' => 'backoffice-gate-pass', 'title' => esc_html($t->t('Connect a service')),
+                'href' => self::passUrl('open'), 'meta' => ['title' => $help]]);
+            return;
+        }
+        $left = max(1, (int) ceil(($pass['expires'] - time()) / 60));
+        $bar->add_node(['id' => 'backoffice-gate-pass', 'title' => esc_html($t->t('Service connection open: :n min', [':n' => $left])),
+            'href' => false, 'meta' => ['title' => $help]]);
+        $bar->add_node(['parent' => 'backoffice-gate-pass', 'id' => 'backoffice-gate-pass-close',
+            'title' => esc_html($t->t('Close now')), 'href' => self::passUrl('close')]);
+    }
+
+    private static function passNotice(Config $config): void
+    {
+        if (!self::passAllowed($config)) {
+            return;
+        }
+        $t = self::i18n();
+        $pass = self::currentPass($config);
+        if ($pass !== null) {
+            $text = $t->t('Service connection open until :time: start the connection from the plugin now (« Authenticate », « Connect »…). It closes by itself.',
+                [':time' => wp_date('H:i', $pass['expires'])]);
+            printf('<div class="notice notice-warning"><p>%s <a href="%s">%s</a></p></div>', esc_html($text),
+                esc_url(self::passUrl('close')), esc_html($t->t('Close now')));
+        } elseif (($_GET['gate-pass'] ?? '') === 'closed') {
+            printf('<div class="notice notice-success is-dismissible"><p>%s</p></div>', esc_html($t->t('Service connection closed.')));
+        }
     }
 
     /** @return array<string, mixed> */

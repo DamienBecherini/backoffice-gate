@@ -12,6 +12,9 @@ hosting** (cPanel, o2switch…), with no third party such as Cloudflare Access a
   and PHP checks it again before the application where the host allows it.
 - **Tokens for AI agents and scripts**, revocable one by one, limited to some paths and HTTP methods (REST API, MCP…),
   sent in an `X-Gate-Token` header; only their SHA-1 is stored.
+- **« Connect a service »** (WordPress admin bar): a plugin that connects to Google Drive, Dropbox… gets its
+  authorization back from the service's site, which the gate would refuse; a pass of 10 minutes, for the person who
+  clicked only, lets it through.
 
 The gate knows nothing about the applications it protects: an application is described by a **profile** (protected
 paths, public paths, machine access).
@@ -31,7 +34,7 @@ Lost device: `bin/gate passkey:list <name>`, then `passkey:remove <name> <number
 and the backup method removed, new link). Backup method to set again: `fallback:remove <name>`; it is never replaced
 from the web.
 
-Then a cron job every 5 minutes: `bin/gate cron --data=<data directory>` (expired sessions and tokens, `.htaccess`
+Then a cron job every 5 minutes: `bin/gate cron --data=<data directory>` (expired sessions, passes and tokens, `.htaccess`
 block restored if needed); WordPress also needs `php <web root>/wp-cron.php`. Check a host: `bin/gate doctor`.
 All commands: `bin/gate help`.
 
@@ -41,7 +44,7 @@ All commands: `bin/gate help`.
 |---|---|
 | Lock 1 (Apache), lock 2 (prepend), sessions, passkeys, TOTP fallback, rate limits, tokens, installer, command line | written; unit tests and an end-to-end test (`bench/`) pass |
 | Tested on o2switch | lock 1; enrollment and passkey sign-in with real passkeys (Chrome, Firefox, an Android phone; a passkey created by Firefox for Android, which the phone finds only through the sign-in by user name); password + code fallback, with Firefox's password manager; tokens; an MCP session through the gate to WordPress's MCP Adapter (`docs/hosts/o2switch.md`) |
-| WordPress profile and must-use plugin | written; end-to-end test on a real WordPress (`bench/e2e_wordpress.py`) passes; tested on o2switch |
+| WordPress profile and must-use plugin | written; end-to-end test on a real WordPress (`bench/e2e_wordpress.py`) passes; tested on o2switch (« Connect a service »: on the bench, in Chromium) |
 | Integrity cron (`bin/gate cron`), host check (`bin/gate doctor`) | written; tested on both benches and on o2switch |
 
 Design: [`docs/architecture.md`](docs/architecture.md). Threat model: [`docs/threat-model.md`](docs/threat-model.md).

@@ -208,7 +208,8 @@ def browser(cookie):
     with sync_playwright() as p:
         b = p.chromium.launch()
         context = b.new_context()
-        context.add_cookies([{"name": "gate", "value": cookie["Cookie"].split("=", 1)[1], "url": ORIGIN}])
+        # As the gate sets it: SameSite=Lax (left out, Chromium would send it on a cross-site POST for 2 minutes).
+        context.add_cookies([{"name": "gate", "value": cookie["Cookie"].split("=", 1)[1], "url": ORIGIN, "sameSite": "Lax", "httpOnly": True}])
         page = context.new_page()
         page.goto(ORIGIN + "/wp-login.php")
         page.fill("#user_login", "admin")
@@ -219,11 +220,77 @@ def browser(cookie):
         page.goto(ORIGIN + "/wp-admin/site-health.php?tab=")
         page.wait_for_load_state("networkidle", timeout=60000)
         check("Site Health: gate test passed", True, "The back office is behind backoffice-gate" in page.content())
+        cross_site_pass(context, page)
         logout = page.get_attribute("#wp-admin-bar-logout a", "href")
         page.goto(logout)
+        check("pass closed with the WordPress sign-out", [], [c for c in context.cookies() if c["name"] == "gate-x" and c["value"]])
         b.close()
     check("gate session ended with the WordPress session", 302, status("GET", "/wp-login.php", cookie))
     check("logged", True, "logout user=alice" in gate_log())
+
+
+def cross_site_pass(context, page):
+    """A service posting its authorization back from its own site (WPvivid's Google Drive, Dropbox…): refused without a
+    pass (the session cookie is SameSite=Lax), let through while one is open."""
+    print("=== browser: « Connect a service » (a pass for a form another site posts to the admin)")
+    other = "http://other-site.test"
+    form = (f'<form method="post" action="{ORIGIN}/wp-admin/admin.php?page=bench&action=finish_auth&auth_id=x">'
+            '<input name="refresh_token" value="t"></form><script>document.forms[0].submit()</script>')
+    context.route(other + "/**", lambda route: route.fulfill(status=200, content_type="text/html", body=form))
+
+    def post_from_other_site():
+        page.goto(other + "/callback")
+        page.wait_for_url(lambda url: not url.startswith(other), timeout=20000)
+        page.wait_for_load_state("load")
+        return page.url
+
+    check("without a pass: the gate takes the post from another site to its sign-in page", True,
+          "/__gate/login.php" in post_from_other_site())
+    page.goto(ORIGIN + "/wp-admin/")
+    page.click("#wp-admin-bar-backoffice-gate-pass > a")
+    page.wait_for_load_state("load")
+    passes = [c for c in context.cookies() if c["name"] == "gate-x"]
+    check("pass cookie: SameSite=None, Secure, HttpOnly", [("None", True, True)],
+          [(c["sameSite"], c["secure"], c["httpOnly"]) for c in passes])
+    check("admin bar says it is open", True, "Service connection open" in page.inner_text("#wp-admin-bar-backoffice-gate-pass"))
+    check("notice says until when", True, "Service connection open until" in page.content())
+    check("logged", True, "pass-opened user=alice" in gate_log())
+    check("with a pass: the post from another site reaches WordPress", True, "/__gate/" not in post_from_other_site())
+    page.goto(ORIGIN + "/wp-admin/")
+    page.goto(page.get_attribute("#wp-admin-bar-backoffice-gate-pass-close > a", "href"))   # in a menu shown on hover
+    page.wait_for_load_state("load")
+    check("closed: cookie gone, notice says so", (False, True),
+          (any(c["name"] == "gate-x" and c["value"] for c in context.cookies()), "Service connection closed." in page.content()))
+    check("closed: the gate refuses again", True, "/__gate/login.php" in post_from_other_site())
+    page.goto(ORIGIN + "/wp-admin/")
+    page.click("#wp-admin-bar-backoffice-gate-pass > a")   # left open: the WordPress sign-out must close it
+    page.wait_for_load_state("load")
+
+
+def passes_without_browser():
+    print("=== pass: locks 1, 2 and 3 with the pass cookie alone")
+    session = new_session()
+    made = sh(f"php -r 'require \"/opt/backoffice-gate/src/autoload-core.php\"; $c = BackofficeGate\\Config::load(\"{DATA}\"); "
+              f"$s = new BackofficeGate\\Sessions($c); echo (new BackofficeGate\\Passes($c, $s))->open(\"{session}\")[\"id\"];'").strip()
+    only_pass = {"Cookie": "gate-x=" + made}
+    check("GET wp-login.php with the pass alone", 200, status("GET", "/wp-login.php", only_pass))
+    s, location, _, _ = request("POST", "/wp-admin/admin.php?page=x&action=y",
+                                {**only_pass, "Content-Type": "application/x-www-form-urlencoded"}, "a=b")
+    check("POST to the admin with the pass alone: WordPress answers (its own sign-in), not the gate", (302, False),
+          (s, location.startswith("/__gate/")))
+    check("a pass cookie under the session's name is not a session", 302, status("GET", "/wp-login.php", {"Cookie": "gate=" + made}))
+    check("a session cookie under the pass's name is not a pass", 302, status("GET", "/wp-login.php", {"Cookie": "gate-x=" + new_session()}))
+    check("a made-up pass", 302, status("GET", "/wp-login.php", {"Cookie": "gate-x=" + secrets.token_hex(32)}))
+    sh(f"php -r 'require \"/opt/backoffice-gate/src/autoload-core.php\"; "
+       f"(new BackofficeGate\\Sessions(BackofficeGate\\Config::load(\"{DATA}\")))->destroy(\"{session}\");'")
+    check("its session ended: lock 1 still finds the file, lock 2 refuses and deletes it", (True, 302, ""),
+          (sh(f"ls {DATA}/passes").strip() != "", status("GET", "/wp-login.php", only_pass), sh(f"ls {DATA}/passes").strip()))
+    check("…then lock 1 refuses too", 302, status("POST", "/xmlrpc.php", only_pass))
+    session = new_session()
+    sh(f"php -r 'require \"/opt/backoffice-gate/src/autoload-core.php\"; $c = BackofficeGate\\Config::load(\"{DATA}\"); "
+       f"$s = new BackofficeGate\\Sessions($c); (new BackofficeGate\\Passes($c, $s))->open(\"{session}\"); $s->destroy(\"{session}\");'")
+    php("php", GATE, "cron", f"--data={DATA}", check_rc=False)
+    check("cron deletes an orphaned pass nobody used", "", sh(f"ls {DATA}/passes").strip())
 
 
 def page_cache_and_htaccess_guards():
@@ -303,6 +370,7 @@ def main():
     closed_without_session()
     lock2_and_lock3_alone()
     cookie = signed_in()
+    passes_without_browser()
     browser(cookie)
     page_cache_and_htaccess_guards()
     cron_and_doctor()

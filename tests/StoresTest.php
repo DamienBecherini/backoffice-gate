@@ -7,6 +7,7 @@ namespace BackofficeGate\Tests;
 use BackofficeGate\Ceremonies;
 use BackofficeGate\Config;
 use BackofficeGate\Encoding;
+use BackofficeGate\Passes;
 use BackofficeGate\RateLimiter;
 use BackofficeGate\Sessions;
 use BackofficeGate\Tokens;
@@ -126,6 +127,75 @@ final class StoresTest extends TestCase
         $sessions = new Sessions($this->config);
         foreach (['../config.php', str_repeat('A', 64), str_repeat('a', 63), '', null, ['x']] as $id) {
             self::assertNull($sessions->get($id));
+        }
+    }
+
+    public function testPassBelongsToASessionAndEnds(): void
+    {
+        $config = Config::fromArray($this->dir, ['origin' => 'https://cms.example.com', 'session_duration' => 3600, 'pass_duration' => 600]);
+        $sessions = new Sessions($config);
+        $passes = new Passes($config, $sessions);
+        self::assertNull($passes->open(str_repeat('a', 64)), 'no pass without a session');
+        self::assertNull($passes->open(null));
+
+        $session = $sessions->create('alice');
+        $pass = $passes->open($session);
+        self::assertMatchesRegularExpression('/\A[a-f0-9]{64}\z/', $pass['id']);
+        self::assertNotSame($session, $pass['id']);
+        self::assertEqualsWithDelta(time() + 600, $pass['expires'], 2);
+        self::assertSame('alice', $passes->get($pass['id'])['user']);
+        self::assertSame(sha1($session), $passes->get($pass['id'])['session']);
+        self::assertSame(0711, fileperms("{$this->dir}/passes") & 0777);
+        self::assertSame(0600, fileperms("{$this->dir}/passes/" . sha1($pass['id'])) & 0777);
+        self::assertFileDoesNotExist("{$this->dir}/passes/{$pass['id']}", 'the file is named after the SHA-1, like a session');
+        self::assertNull($sessions->get($pass['id']), 'a pass is not a session');
+
+        // One per session: opening again replaces it.
+        $again = $passes->open($session);
+        self::assertNull($passes->get($pass['id']));
+        self::assertNotNull($passes->get($again['id']));
+        self::assertSame(sha1($again['id']), $passes->ofSession(sha1($session))['key']);
+
+        // Closed with its session's key.
+        self::assertSame(1, $passes->close(sha1($session)));
+        self::assertNull($passes->get($again['id']));
+        self::assertNull($passes->ofSession(sha1($session)));
+    }
+
+    public function testPassEndsWithItsSessionOrItsTime(): void
+    {
+        $config = Config::fromArray($this->dir, ['origin' => 'https://cms.example.com', 'session_duration' => 3600, 'pass_duration' => 600]);
+        $sessions = new Sessions($config);
+        $passes = new Passes($config, $sessions);
+
+        // The session ends (sign-out, session:end): the pass is worth nothing, and cleanup deletes its file.
+        $session = $sessions->create('alice');
+        $pass = $passes->open($session);
+        $sessions->destroy($session);
+        self::assertNull($passes->get($pass['id']));
+        self::assertFileDoesNotExist("{$this->dir}/passes/" . sha1($pass['id']));
+
+        // Expired: deleted by the cleanup Apache cannot do.
+        $session = $sessions->create('bob');
+        $pass = $passes->open($session);
+        $other = $passes->open($sessions->create('carol'));
+        $file = "{$this->dir}/passes/" . sha1($pass['id']);
+        file_put_contents($file, json_encode(['user' => 'bob', 'session' => sha1($session), 'created' => 1, 'expires' => time() - 1]));
+        self::assertSame(1, $passes->cleanup());
+        self::assertFileDoesNotExist($file);
+        self::assertNotNull($passes->get($other['id']));
+
+        // Never past its session.
+        $short = Config::fromArray($this->dir, ['origin' => 'https://cms.example.com', 'session_duration' => 60, 'pass_duration' => 600]);
+        $shortSessions = new Sessions($short);
+        self::assertLessThanOrEqual(time() + 60, (new Passes($short, $shortSessions))->open($shortSessions->create('dave'))['expires']);
+
+        // A pass file pointing to something that is not a session file name.
+        file_put_contents("{$this->dir}/passes/" . sha1('x'), json_encode(['user' => 'eve', 'session' => '../config.php', 'created' => 1, 'expires' => time() + 60]));
+        self::assertNull($passes->get('x'), 'not an id');
+        self::assertSame(2, $passes->cleanup(), 'carol and dave left; the malformed file deleted');
+        foreach (['../config.php', str_repeat('A', 64), '', null] as $id) {
+            self::assertNull($passes->get($id));
         }
     }
 

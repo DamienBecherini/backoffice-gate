@@ -90,6 +90,8 @@ final class Installer
         }
         $cookie = preg_quote($config->cookieName(), '/');
         $sessions = $config->sessionsDir();
+        $passCookie = preg_quote($config->passCookieName(), '/');
+        $passes = $config->passesDir();
         $protect = self::regex((array) $config->get('protect'));
         $public = self::regex((array) $config->get('public'));
         $tokenRules = [];
@@ -122,6 +124,7 @@ final class Installer
             "%{REQUEST_URI} =~ m#^$protect$#",
             "reqenv('REDIRECT_GATE_OK') != '1'",
             "!(%{HTTP_COOKIE} =~ /(?:^|;\\s*)$cookie=([a-f0-9]{64})(?:;|\$)/ && -f '$sessions/' . sha1(\$1))",
+            "!(%{HTTP_COOKIE} =~ /(?:^|;\\s*)$passCookie=([a-f0-9]{64})(?:;|\$)/ && -f '$passes/' . sha1(\$1))",
             ...$tokenExpressions,
         ]);
         return implode("\n", [
@@ -137,6 +140,10 @@ final class Installer
             'RewriteRule ^ - [F]',
             '# Valid session: a file named after the SHA-1 of the cookie exists. Sets GATE_OK and lets the rules below run.',
             "RewriteCond expr \"%{HTTP_COOKIE} =~ /(?:^|;\\s*)$cookie=([a-f0-9]{64})(?:;|\$)/ && -f '$sessions/' . sha1(\$1)\"",
+            'RewriteRule ^ - [E=GATE_OK:1]',
+            '# Valid pass (a few minutes opened from the back office, for a service that posts back from another site):',
+            '# same test on its own cookie and directory.',
+            "RewriteCond expr \"%{HTTP_COOKIE} =~ /(?:^|;\\s*)$passCookie=([a-f0-9]{64})(?:;|\$)/ && -f '$passes/' . sha1(\$1)\"",
             'RewriteRule ^ - [E=GATE_OK:1]',
             '# A request already let through and sent on internally by the application (front controller: index.php).',
             'RewriteCond %{ENV:REDIRECT_GATE_OK} =1',
@@ -209,7 +216,7 @@ final class Installer
             throw new \InvalidArgumentException('the data directory must be outside the document root');
         }
         chmod($data, 0711);
-        foreach (['sessions' => 0711, 'tokens' => 0711, 'ceremonies' => 0700] as $dir => $mode) {
+        foreach (['sessions' => 0711, 'passes' => 0711, 'tokens' => 0711, 'ceremonies' => 0700] as $dir => $mode) {
             if (!is_dir("$data/$dir")) {
                 mkdir("$data/$dir", $mode);
             }

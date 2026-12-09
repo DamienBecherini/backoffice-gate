@@ -61,6 +61,25 @@ final class Http
         setcookie($config->cookieName(), '', [
             'expires' => 1, 'path' => '/', 'secure' => $config->https(), 'httponly' => true, 'samesite' => 'Lax',
         ]);
+        self::clearPassCookie($config);
+    }
+
+    /**
+     * A pass (Passes): sent by the browser on requests from other sites too, until it ends. Always `Secure`: browsers
+     * refuse `SameSite=None` without it (over plain HTTP, they accept it from localhost only, as in the bench).
+     */
+    public static function setPassCookie(Config $config, string $id, int $expires): void
+    {
+        setcookie($config->passCookieName(), $id, [
+            'expires' => $expires, 'path' => '/', 'secure' => true, 'httponly' => true, 'samesite' => 'None',
+        ]);
+    }
+
+    public static function clearPassCookie(Config $config): void
+    {
+        setcookie($config->passCookieName(), '', [
+            'expires' => 1, 'path' => '/', 'secure' => true, 'httponly' => true, 'samesite' => 'None',
+        ]);
     }
 
     /** Headers for the gate's HTML pages. */

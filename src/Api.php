@@ -273,6 +273,9 @@ final class Api
     {
         $cookie = $_COOKIE[$this->config->cookieName()] ?? null;
         $session = $this->sessions->get($cookie);
+        if ($session !== null) {
+            (new Passes($this->config, $this->sessions))->close($session['key']);
+        }
         $this->sessions->destroy($cookie);
         Http::clearSessionCookie($this->config);
         $this->log->write('logout', $session['user'] ?? '-', $this->ip);

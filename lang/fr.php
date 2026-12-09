@@ -83,4 +83,16 @@ return [
     'WordPress may report that no page cache is detected: that is on purpose. On a back office, a page cache would run before the gate\'s protection inside WordPress and could serve stale pages to the static export. Do not install a page cache plugin; an object cache (Redis) is fine.'
         => 'WordPress peut signaler qu’aucun cache de pages n’est détecté : c’est voulu. Sur un back-office, un cache de pages s’exécuterait avant la protection de la barrière dans WordPress et pourrait servir des pages périmées à l’export statique. N’installez pas d’extension de cache de pages ; un cache d’objets (Redis) ne pose pas de problème.',
     'Run :command again on the server.' => 'Relancez :command sur le serveur.',
+
+    // Pass for a service that posts back from another site (admin bar of WordPress)
+    'Connect a service' => 'Connecter un service',
+    'Service connection open: :n min' => 'Connexion de service ouverte : :n min',
+    'Close now' => 'Fermer maintenant',
+    'For a plugin that connects to an outside service (Google Drive, Dropbox, a Google mail account…): the service sends its authorization back from its own site, which the gate refuses. Opens the gate to that for :n minutes, for you only.'
+        => 'Pour une extension qui se connecte à un service extérieur (Google Drive, Dropbox, un compte Google d’envoi d’e-mails…) : le service renvoie son autorisation depuis son propre site, ce que la barrière refuse. Ouvre la barrière à ce retour pendant :n minutes, pour vous uniquement.',
+    'Service connection open until :time: start the connection from the plugin now (« Authenticate », « Connect »…). It closes by itself.'
+        => 'Connexion de service ouverte jusqu’à :time : lancez maintenant la connexion depuis l’extension (« Authenticate », « Connecter »…). Elle se ferme toute seule.',
+    'Service connection closed.' => 'Connexion de service fermée.',
+    'Only an administrator can connect a service.' => 'Seul un administrateur peut connecter un service.',
+    'Sign in through the gate first (a token cannot open a pass).' => 'Connectez-vous d’abord par la barrière (un jeton ne peut pas ouvrir de passage).',
 ];

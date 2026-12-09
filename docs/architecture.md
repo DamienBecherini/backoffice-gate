@@ -118,7 +118,29 @@ theme, and they cannot be deactivated from the admin. It:
   longer first (a plugin or WordPress rewrote the file), and sets `advanced-cache.php` aside; both are logged;
 - reports in Site Health and with `wp gate status`: block first, `wp-config.php` line first, `WP_CACHE` false, no
   `advanced-cache.php`, `DISABLE_WP_CRON`. It does not rewrite `wp-config.php` itself: `bin/gate install` does;
-- signs out of the gate when signing out of WordPress.
+- signs out of the gate when signing out of WordPress;
+- offers « Connect a service » in the admin bar (passes, below).
+
+**Passes: a service that posts back from another site.** A plugin that connects to an outside service (WPvivid's Google
+Drive, Dropbox, a Google account to send mail…) sends the person to the service; the service's page then posts the
+authorization back to the WordPress admin (WPvivid Pro: a form from `auth.wpvivid.com` to
+`/wp-admin/admin.php?page=wpvivid-remote&action=wpvivid_pro_google_drive_finish_auth&auth_id=…`, the tokens in the body).
+The session cookie is `SameSite=Lax`: the browser leaves it out of a POST from another site, the gate sends the request
+to its sign-in page and the tokens are lost (found on o2switch, 09/12/2026, connecting WPvivid to Google Drive).
+
+« Connect a service » (admin bar; administrators with a gate session, behind a WordPress nonce) opens a **pass** for
+`pass_duration` seconds (600): a second cookie, `<session cookie>-x`, `SameSite=None; Secure; HttpOnly`, tied to the
+session. It is stored like a session: a file named after its SHA-1 in `<data>/passes/` (0711), which lock 1 tests with
+the same expression as for sessions; locks 2 and 3 also check its end and that its session still exists. One pass per
+session; it never outlasts its session; it closes from the admin bar, with the WordPress sign-out, or by itself (the
+cookie expires, `bin/gate cron` deletes the file). Opening and closing are logged (`pass-opened`, `pass-closed`). The
+gate stays closed to everybody else: during those minutes, requests from other sites get through **for that person
+only**, as they would without the gate; WordPress's own checks (nonces, its sign-in) still apply.
+
+Not covered: requests without a browser (WordPress checking its own site after a plugin update, `wp_scrape_key`).
+Tested on the bench (`bench/e2e_wordpress.py`): a form posted from another site in Chromium is refused without a pass and
+reaches WordPress with one; closing and signing out end it; locks 1 to 3 with the pass cookie alone, made-up or orphaned
+passes refused.
 
 **Installation**: `bin/gate install --profile=wordpress …` also writes the `wp-config.php` line (first, checked with
 `php -l` before writing; the original is copied to the data directory, never next to it), the two constants, and the
@@ -237,6 +259,7 @@ Outside the web root, mode `0711`:
 | `config.php` | settings (origin, site name, protected and public paths, durations) | 0600 |
 | `users.json` | people, passkeys (public keys), password hashes, TOTP secrets, pending enrollments (hashed) | 0600 |
 | `sessions/` | one file per session, named after the SHA-1 of the cookie | 0711 dir, 0600 files |
+| `passes/` | one file per open pass (a few minutes, for a service that posts back from another site), named after the SHA-1 of its cookie | 0711 dir, 0600 files |
 | `tokens/` | one file per token, named after the SHA-1 of the token | 0711 dir, 0600 files |
 | `install.json` | the document root, so the `token:*` commands can rewrite the `.htaccess` block | 0600 |
 | `ceremonies/` | pending challenges | 0700 |
