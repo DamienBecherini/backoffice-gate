@@ -46,7 +46,7 @@ All commands: `bin/gate help`.
 |---|---|
 | Lock 1 (Apache), lock 2 (prepend), sessions, passkeys, TOTP fallback, rate limits, tokens, installer, command line | written; unit tests and an end-to-end test (`bench/`) pass |
 | Tested on o2switch | lock 1; enrollment and passkey sign-in with real passkeys (Chrome, Firefox, an Android phone; a passkey created by Firefox for Android, which the phone finds only through the sign-in by user name); password + code fallback, with Firefox's password manager; tokens; an MCP session through the gate to WordPress's MCP Adapter (`docs/hosts/o2switch.md`) |
-| WordPress profile and must-use plugin | written; end-to-end test on a real WordPress (`bench/e2e_wordpress.py`) passes; tested on o2switch (« Connect a service »: on the bench, in Chromium) |
+| WordPress profile and must-use plugin | written; end-to-end test on a real WordPress (`bench/e2e_wordpress.py`) passes; tested on o2switch (« Connect a service »: WPvivid Pro connected to Google Drive with Firefox; Chrome on the bench only; WordPress's check of its own home page after an update) |
 | Integrity cron (`bin/gate cron`), host check (`bin/gate doctor`) | written; tested on both benches and on o2switch |
 
 Design: [`docs/architecture.md`](docs/architecture.md). Threat model: [`docs/threat-model.md`](docs/threat-model.md).
